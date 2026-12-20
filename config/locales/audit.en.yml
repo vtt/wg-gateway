@@ -1,0 +1,4 @@
+en:
+  audit:
+    messages:
+      wireguard_config_downloaded: "%{user} downloaded the WireGuard config of %{tunnel}"

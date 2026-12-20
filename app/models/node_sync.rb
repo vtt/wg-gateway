@@ -1,0 +1,245 @@
+# Applies a node's WireGuard peers and iptables rules on the machine this app
+# instance runs on, and records what WireGuard reports back. Every exit node
+# runs the app (its database replicated by vue_scaffold); each instance syncs
+# only its own node (Node.local), from NodeSyncJob.
+#
+# What it sets up:
+#
+# - the WireGuard interface (ip link / ip address, no wg-quick: its PostUp
+#   lines would run as root whatever the app wrote into them), and its key
+#   and peers with `wg syncconf` from a wg(8) file, which holds only keys and
+#   peers. A peer disabled, expired, or whose user or server is disabled is
+#   left out, so syncconf removes it;
+# - iptables (and ip6tables), in chains of its own, replaced whole and
+#   atomically by `iptables-restore --noflush`:
+#     VPN-FORWARD      user peers reach only the servers granted to them
+#                      (Node#access_rules); everything else to or from the
+#                      interface is dropped, but replies
+#     VPN-INPUT        the node itself: ping, and DNS when its own address
+#                      is in its dns list; nothing else (the replication
+#                      mesh, PostgreSQL) from the tunnels
+#     VPN-POSTROUTING  the tunnels' traffic leaves from the node's public
+#                      address, the one the servers allow (MASQUERADE)
+#   with one jump into each from FORWARD, INPUT and POSTROUTING, added once.
+#   The rules are applied before the peers, so a new peer is never let
+#   through unfiltered.
+#
+# It applies only when something changed (a digest of what it would write)
+# or the interface is missing (a reboot), and in full every hour anyway (a
+# flushed firewall comes back). WireGuard's handshakes and traffic are
+# written back every few minutes, only when they changed.
+#
+# Commands that need root run with `sudo -n`, each exactly as
+# #privileged_commands lists them: `bin/rails vpn:sudoers` writes the sudo
+# rules for this node from it (sudo-rs refuses wildcards).
+class NodeSync
+  FORWARD_CHAIN = 'VPN-FORWARD'
+  INPUT_CHAIN = 'VPN-INPUT'
+  NAT_CHAIN = 'VPN-POSTROUTING'
+  DEFAULT_MTU = 1420
+  FULL_APPLY_EVERY = 1.hour
+  STATS_EVERY = 5.minutes
+
+  Error = Class.new(StandardError)
+
+  # The machine: root commands through sudo, and what any user may read.
+  class Shell
+    # runs command as root; its output, or Error (allow_failure: whether it worked)
+    def run(*command, allow_failure: false)
+      out, err, status = Open3.capture3('sudo', '-n', *command)
+      return status.success? if allow_failure
+      return out if status.success?
+
+      hint = ' (no sudo rule for it? see bin/rails vpn:sudoers)' if err.include?('password')
+      raise Error, "#{command.join(' ')}: #{err.strip.presence || "exit #{status.exitstatus}"}#{hint}"
+    end
+
+    def interface?(name) = system('ip', 'link', 'show', 'dev', name, out: File::NULL, err: File::NULL)
+
+    def forwarding?(family)
+      File.read(family == 4 ? '/proc/sys/net/ipv4/ip_forward' : '/proc/sys/net/ipv6/conf/all/forwarding').strip == '1'
+    rescue SystemCallError
+      false
+    end
+  end
+
+  attr_reader :node, :interface, :dir, :shell
+
+  def self.settings = Rails.application.config.x.vpn
+
+  def initialize(node, interface: self.class.settings.interface, dir: self.class.settings.dir, shell: Shell.new)
+    @node = node
+    @interface = interface
+    @dir = Pathname(dir)
+    @shell = shell
+  end
+
+  # applies what's due; false when it failed (the error is on the node:
+  # sync_error), the job runs again at the next minute anyway
+  def run!(now: Time.current)
+    apply!(now) if apply_due?(now)
+    record_stats!(now) if stats_due?(now)
+    true
+  rescue Error, SystemCallError => e
+    Rails.logger.error("[NodeSync] #{node.name}: #{e.message}")
+    message = e.message.truncate(2000)
+    node.update_columns(sync_error: message) unless node.sync_error == message
+    false
+  end
+
+  def apply!(now = Time.current)
+    families.each { raise Error, "IPv#{it} forwarding is off (sysctl #{it == 4 ? 'net.ipv4.ip_forward' : 'net.ipv6.conf.all.forwarding'}=1)" unless shell.forwarding?(it) }
+    write_files
+    families.each { shell.run(restore_command(it), '--noflush', rules_path(it).to_s) } # the rules first: no peer unfiltered
+    ensure_jumps
+    ensure_interface
+    shell.run('wg', 'syncconf', interface, wg_path.to_s)
+    save_state(digest: digest, applied_at: now.to_i)
+    node.update_columns(synced_at: now, sync_error: nil)
+  end
+
+  # handshakes and traffic from `wg show dump`, written where they changed
+  # (update_columns: no audit entry, no lock_version bump; still replicated)
+  def record_stats!(now = Time.current)
+    peers = node.wireguard_peers.includes(:wireguard_config).index_by { it.wireguard_config.public_key }
+    shell.run('wg', 'show', interface, 'dump').lines.drop(1).each do |line| # (the first line is the interface)
+      key, _psk, _endpoint, _allowed_ips, handshake, rx, tx = line.chomp.split("\t")
+      peer = peers[key] or next
+      values = { last_handshake_at: handshake.to_i.zero? ? nil : Time.zone.at(handshake.to_i), rx_bytes: rx.to_i, tx_bytes: tx.to_i }
+      peer.update_columns(values) if values.any? { |column, value| peer[column] != value }
+    end
+    save_state(stats_at: now.to_i)
+  end
+
+  # the peers on this node now: their config active, their user or server enabled
+  def peers
+    @peers ||= node.wireguard_peers.includes(wireguard_config: :configurable).sort_by(&:id)
+                   .select { it.wireguard_config.active? && it.wireguard_config.configurable&.enabled? }
+  end
+
+  # the interface's config, in wg(8)'s format (for wg syncconf)
+  def wg_conf
+    lines = [ '[Interface]', "PrivateKey = #{node.wireguard_config.private_key}", "ListenPort = #{node.listen_port}" ]
+    peers.each do |peer|
+      config = peer.wireguard_config
+      allowed = [ peer.ipv4, peer.ipv6 ].compact.map { ApplicationRecord.cidr(it) } + config.allowed_ips.map { ApplicationRecord.cidr(it) }
+      lines.push('', "# #{config.to_label}", '[Peer]', "PublicKey = #{config.public_key}", "PresharedKey = #{peer.preshared_key}",
+                 "AllowedIPs = #{allowed.join(', ')}")
+    end
+    "#{lines.join("\n")}\n"
+  end
+
+  # the rules for one family, for iptables-restore --noflush: declaring a
+  # chain empties it, so each apply replaces them whole
+  def rules(family)
+    own = ApplicationRecord.cidr(family == 4 ? node.address_ipv4 : node.address_ipv6)
+    subnet = ApplicationRecord.cidr(family == 4 ? node.tunnel_ipv4 : node.tunnel_ipv6)
+    icmp = family == 4 ? '-p icmp --icmp-type echo-request' : '-p ipv6-icmp --icmpv6-type echo-request'
+    established = '-m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT'
+    lines = [ '*filter', ":#{INPUT_CHAIN} - [0:0]", ":#{FORWARD_CHAIN} - [0:0]",
+              "-A #{INPUT_CHAIN} #{established}", "-A #{INPUT_CHAIN} -d #{own} #{icmp} -j ACCEPT" ]
+    if node.dns.any? { it.to_s == own.split('/').first }
+      lines.push("-A #{INPUT_CHAIN} -d #{own} -p udp --dport 53 -j ACCEPT", "-A #{INPUT_CHAIN} -d #{own} -p tcp --dport 53 -j ACCEPT")
+    end
+    lines.push("-A #{INPUT_CHAIN} -j DROP", "-A #{FORWARD_CHAIN} #{established}")
+    access_rules.each do |peer, destinations|
+      source = family == 4 ? peer.ipv4 : peer.ipv6
+      next unless source
+
+      comment = peer.wireguard_config.to_label.gsub(/[^\w .:@-]/, '_')[0, 200]
+      destinations.select { family == 4 ? !it.include?(':') : it.include?(':') }.each do |destination|
+        lines << "-A #{FORWARD_CHAIN} -i #{interface} -s #{ApplicationRecord.cidr(source)} -d #{destination} -m comment --comment \"#{comment}\" -j ACCEPT"
+      end
+    end
+    lines.push("-A #{FORWARD_CHAIN} -j DROP", 'COMMIT', '*nat', ":#{NAT_CHAIN} - [0:0]",
+               "-A #{NAT_CHAIN} -s #{subnet} ! -o #{interface} -j MASQUERADE", 'COMMIT')
+    "#{lines.join("\n")}\n"
+  end
+
+  # every command it runs through sudo, as it runs it: the sudo rules
+  def privileged_commands
+    families.flat_map do |family|
+      bin = family == 4 ? 'iptables' : 'ip6tables'
+      [ [ restore_command(family), '--noflush', rules_path(family).to_s ] ] +
+        jumps.flat_map { |table, chain, rule| [ [ bin, '-t', table, '-C', chain, *rule ], [ bin, '-t', table, '-I', chain, '1', *rule ] ] }
+    end + interface_commands + [ [ 'wg', 'syncconf', interface, wg_path.to_s ], [ 'wg', 'show', interface, 'dump' ] ]
+  end
+
+  def families = [ (4 if node.tunnel_ipv4), (6 if node.tunnel_ipv6) ].compact
+
+  def wg_path = dir.join("#{interface}.conf")
+  def rules_path(family) = dir.join("rules.v#{family}")
+
+  private
+
+  def access_rules = @access_rules ||= node.access_rules.sort_by { |peer, _| peer.id }
+
+  def restore_command(family) = family == 4 ? 'iptables-restore' : 'ip6tables-restore'
+
+  def jumps
+    [ [ 'filter', 'INPUT', [ '-i', interface, '-j', INPUT_CHAIN ] ],
+      [ 'filter', 'FORWARD', [ '-i', interface, '-j', FORWARD_CHAIN ] ],
+      [ 'filter', 'FORWARD', [ '-o', interface, '-j', FORWARD_CHAIN ] ],
+      [ 'nat', 'POSTROUTING', [ '-j', NAT_CHAIN ] ] ]
+  end
+
+  def ensure_jumps
+    families.each do |family|
+      bin = family == 4 ? 'iptables' : 'ip6tables'
+      jumps.each do |table, chain, rule|
+        shell.run(bin, '-t', table, '-I', chain, '1', *rule) unless shell.run(bin, '-t', table, '-C', chain, *rule, allow_failure: true)
+      end
+    end
+  end
+
+  # the interface, its addresses (the first host of each subnet) and MTU:
+  # the same commands every time (each one harmless when already done)
+  def interface_commands
+    addresses = [ ([ node.address_ipv4, node.tunnel_ipv4 ] if node.tunnel_ipv4), ([ node.address_ipv6, node.tunnel_ipv6 ] if node.tunnel_ipv6) ].compact
+    [ [ 'ip', 'link', 'add', interface, 'type', 'wireguard' ] ] +
+      addresses.map { |address, subnet| [ 'ip', 'address', 'replace', "#{address}/#{subnet.prefix}", 'dev', interface ] } +
+      [ [ 'ip', 'link', 'set', interface, 'mtu', (node.mtu || DEFAULT_MTU).to_s, 'up' ] ]
+  end
+
+  def ensure_interface
+    commands = interface_commands
+    commands = commands.drop(1) if shell.interface?(interface)
+    commands.each { shell.run(*it) }
+  end
+
+  # the files root reads (the private keys in them: the app's alone)
+  def write_files
+    FileUtils.mkdir_p(dir, mode: 0o700)
+    write(wg_path, wg_conf)
+    families.each { write(rules_path(it), rules(it)) }
+  end
+
+  def write(path, content)
+    File.open(path, File::WRONLY | File::CREAT | File::TRUNC, 0o600) { it.write(content) }
+    File.chmod(0o600, path)
+  end
+
+  def digest
+    @digest ||= Digest::SHA256.hexdigest([ wg_conf, *families.map { rules(it) }, interface_commands.inspect ].join("\0"))
+  end
+
+  def apply_due?(now)
+    state['digest'] != digest || state['applied_at'].to_i < (now - FULL_APPLY_EVERY).to_i || !shell.interface?(interface)
+  end
+
+  def stats_due?(now) = shell.interface?(interface) && state['stats_at'].to_i <= (now - STATS_EVERY).to_i
+
+  def state_path = dir.join('state.json')
+
+  def state
+    @state ||= JSON.parse(File.read(state_path))
+  rescue SystemCallError, JSON::ParserError
+    @state = {}
+  end
+
+  def save_state(**values)
+    FileUtils.mkdir_p(dir, mode: 0o700)
+    @state = state.merge(values.stringify_keys)
+    File.write(state_path, JSON.generate(@state))
+  end
+end

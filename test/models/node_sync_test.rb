@@ -1,0 +1,168 @@
+require 'test_helper'
+
+class NodeSyncTest < ActiveSupport::TestCase
+  include ActiveJob::TestHelper
+  # The machine, faked: records the root commands, answers `wg show dump`.
+  class FakeShell
+    attr_accessor :interface_up, :dump, :fail_on
+    attr_reader :commands
+
+    def initialize
+      @commands = []
+      @interface_up = false
+      @dump = ''
+    end
+
+    def run(*command, allow_failure: false)
+      @commands << command
+      raise NodeSync::Error, "#{command.join(' ')}: refused" if fail_on && command.join(' ').include?(fail_on)
+      return false if allow_failure # (iptables -C: no jump yet)
+
+      @interface_up = true if command.first(3) == %w[ip link add]
+      command.first(2) == %w[wg show] ? dump : ''
+    end
+
+    def interface?(_name) = interface_up
+    def forwarding?(_family) = true
+  end
+
+  setup do
+    @dir = Pathname(Dir.mktmpdir('node_sync'))
+    @shell = FakeShell.new
+    @hub = Node.create!(name: 'hub1', endpoint: 'hub1.example.org', replication_node: 'hub1',
+                        tunnel_ipv4: '10.10.0.0/24', tunnel_ipv6: 'fd10:10::/64', dns: [ '10.10.0.1' ])
+    @alice = user('alice')
+    @bob = user('bob')
+    @carol = user('carol')
+    ops = VueScaffold::Group.create!(name: 'ops')
+    VueScaffold::Membership.create!(group: ops, user: @bob)
+    @web = Server.create!(name: 'web', ipv4: '203.0.113.5', ipv6: '2001:db8::5')
+    @nas = Server.create!(name: 'nas')
+    @nas.create_wireguard_config!(allowed_ips: [ '192.168.50.0/24' ])
+    Server.create!(name: 'secret', ipv4: '203.0.113.9')
+    ServerAccess.create!(server: @web, user: @alice)
+    ServerAccess.create!(server: @nas, group: ops)
+    ServerAccess.create!(server: @web, user: @carol)
+    @laptop = @alice.wireguard_configs.create!(name: 'laptop')
+    @phone = @bob.wireguard_configs.create!(name: 'phone')
+    @carol.wireguard_configs.create!(name: 'pc')
+    @carol.update!(enabled: false)
+    @bob.wireguard_configs.create!(name: 'old', enabled: false)
+  end
+
+  teardown { FileUtils.rm_rf(@dir) }
+
+  test 'the wg config holds the active peers only, with their keys and addresses' do
+    conf = sync.wg_conf
+    assert_includes conf, "PrivateKey = #{@hub.wireguard_config.private_key}"
+    assert_includes conf, 'ListenPort = 51821'
+    assert_includes conf, "PublicKey = #{@laptop.public_key}"
+    assert_includes conf, "AllowedIPs = #{peer(@laptop).ipv4}/32, #{peer(@laptop).ipv6}/128"
+    assert_includes conf, "AllowedIPs = #{peer(@nas.wireguard_config).ipv4}/32, #{peer(@nas.wireguard_config).ipv6}/128, 192.168.50.0/24"
+    assert_equal 3, conf.scan('[Peer]').size, 'carol is disabled, bob\'s old device too'
+    refute_includes conf, '# Carol: pc'
+  end
+
+  test 'the rules let each user reach only what was granted, and drop the rest' do
+    v4 = sync.rules(4)
+    assert_match %r{-A VPN-FORWARD -i wg-vpn -s #{peer(@laptop).ipv4}/32 -d 203.0.113.5/32 -m comment --comment "Alice: laptop" -j ACCEPT}, v4
+    assert_match %r{-s #{peer(@phone).ipv4}/32 -d #{peer(@nas.wireguard_config).ipv4}/32 }, v4
+    assert_match %r{-s #{peer(@phone).ipv4}/32 -d 192.168.50.0/24 }, v4
+    refute_includes v4, '203.0.113.9', 'granted to no one'
+    assert_equal 3, v4.scan('-A VPN-FORWARD -i wg-vpn').size
+    assert v4.index('-A VPN-FORWARD -j DROP') > v4.rindex('-j ACCEPT')
+    assert_includes v4, '-A VPN-INPUT -d 10.10.0.1/32 -p udp --dport 53 -j ACCEPT' # (its own address is a DNS server)
+    assert_includes v4, '-A VPN-POSTROUTING -s 10.10.0.0/24 ! -o wg-vpn -j MASQUERADE'
+
+    v6 = sync.rules(6)
+    assert_match %r{-s #{peer(@laptop).ipv6}/128 -d 2001:db8::5/128 }, v6
+    refute_includes v6, '203.0.113.5'
+    refute_includes v6, '--dport 53', 'its IPv6 address isn\'t in its dns list'
+  end
+
+  test 'apply sets the rules before the peers, and runs only commands the sudo rules list' do
+    assert sync.run!
+    commands = @shell.commands
+    restore = commands.index { it.first == 'iptables-restore' }
+    syncconf = commands.index { it.first(2) == %w[wg syncconf] }
+    assert restore < syncconf, 'no peer before its rules'
+    assert_includes commands, %w[ip link add wg-vpn type wireguard]
+    assert_includes commands, [ 'ip', 'address', 'replace', '10.10.0.1/24', 'dev', 'wg-vpn' ]
+    assert_includes commands, [ 'iptables', '-t', 'filter', '-I', 'FORWARD', '1', '-i', 'wg-vpn', '-j', 'VPN-FORWARD' ]
+    allowed = sync.privileged_commands
+    commands.each { assert_includes allowed, it, "#{it.join(' ')} has no sudo rule" }
+
+    @hub.reload
+    assert @hub.synced_at
+    assert_nil @hub.sync_error
+    assert_equal 0o600, @dir.join('wg-vpn.conf').stat.mode & 0o777
+  end
+
+  test 'nothing is applied again until something changes' do
+    assert sync.run!
+    @shell.commands.clear
+    assert sync.run!
+    assert_empty @shell.commands.reject { it.first(2) == %w[wg show] }
+
+    ServerAccess.create!(server: @web, user: @bob)
+    assert sync.run!
+    assert(@shell.commands.any? { it.first == 'iptables-restore' })
+    assert_includes @dir.join('rules.v4').read, "-s #{peer(@phone).ipv4}/32 -d 203.0.113.5/32"
+  end
+
+  test 'a missing interface (a reboot) is set up again' do
+    assert sync.run!
+    @shell.interface_up = false
+    @shell.commands.clear
+    assert sync.run!
+    assert_includes @shell.commands, %w[ip link add wg-vpn type wireguard]
+  end
+
+  test 'handshakes and traffic are written back' do
+    sync.run!
+    at = 1.minute.ago.change(usec: 0)
+    @shell.dump = "priv\tpub\t51821\toff\n#{@laptop.public_key}\tpsk\t198.51.100.1:4000\t10.10.0.3/32\t#{at.to_i}\t1500\t2600\t0\n"
+    sync.record_stats!
+    peer = peer(@laptop).reload
+    assert_equal at, peer.last_handshake_at
+    assert_equal [ 1500, 2600 ], [ peer.rx_bytes, peer.tx_bytes ]
+    assert_equal 0, peer.lock_version, 'stats don\'t bump lock_version (no stale edits for admins)'
+  end
+
+  test 'a failure is recorded on the node, and the next success clears it' do
+    @shell.fail_on = 'iptables-restore'
+    refute sync.run!
+    assert_match(/iptables-restore .*refused/, @hub.reload.sync_error)
+
+    @shell.fail_on = nil
+    assert sync.run!
+    assert_nil @hub.reload.sync_error
+  end
+
+  test 'the job syncs the node this instance runs on, and requests one after a change' do
+    with_env('VPN_NODE' => 'hub1') do
+      assert_equal @hub, Node.local
+      assert_enqueued_with(job: NodeSyncJob) { @alice.wireguard_configs.create!(name: 'tablet') }
+    end
+    with_env('VPN_NODE' => nil) do
+      assert_nil Node.local
+      assert_no_enqueued_jobs { @alice.wireguard_configs.create!(name: 'watch') }
+    end
+  end
+
+  private
+
+  def sync = NodeSync.new(@hub.reload, interface: 'wg-vpn', dir: @dir, shell: @shell)
+
+  def peer(config) = config.wireguard_peers.find_by!(node: @hub)
+
+  def user(login) = VueScaffold::User.create!(login:, name: login.capitalize, email: "#{login}@example.invalid")
+
+  def with_env(values)
+    old = values.keys.to_h { [ it, ENV[it] ] }
+    values.each { |k, v| ENV[k] = v }
+    yield
+  ensure
+    old.each { |k, v| ENV[k] = v }
+  end
+end

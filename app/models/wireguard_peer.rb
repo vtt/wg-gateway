@@ -1,0 +1,160 @@
+# A config on one node: its tunnel addresses there (allocated from the node's
+# subnets when made), its preshared key with the node, and the traffic the
+# node last reported. The node's iptables rules match a user's device by
+# these addresses.
+#
+# On screen, a device's Tunnels (scaffold :private): made by the system (one
+# per node), never by hand; its owner reads them and downloads each one's
+# WireGuard config (WireguardPeersController#download, the row's Download).
+# A device's private key goes to its owner only, never to a site admin;
+# admins download the tunnels of servers behind NAT.
+class WireguardPeer < ApplicationRecord
+  scaffold :private, :auditing
+
+  # what a device's owner may do with its tunnels (delete: with the device)
+  OWNER_PERMISSIONS = %w[read download delete].freeze
+
+  belongs_to :wireguard_config, inverse_of: :wireguard_peers
+  belongs_to :node, inverse_of: :wireguard_peers
+
+  encrypts :preshared_key
+
+  # (its stats, written by NodeSync, skip callbacks; one replicated from
+  # another node is picked up by the next minute's sync)
+  after_commit { NodeSyncJob.request }
+
+  before_validation :generate_preshared_key, on: :create, if: -> { preshared_key.blank? }
+  before_validation :assign_addresses, on: :create, if: -> { ipv4.nil? && ipv6.nil? }
+
+  validates :node_id, uniqueness: { scope: :wireguard_config_id }
+  validate :addresses
+  validate :not_a_nodes_own_config
+
+  def self.vs_untracked_columns = %w[last_handshake_at rx_bytes tx_bytes]
+
+  def self.vs_config
+    {
+      label: 'Tunnels',
+      list: { columns: %i[wireguard_config node ipv4 ipv6 last_handshake_at rx_bytes tx_bytes] },
+      columns: {
+        wireguard_config: { label: 'Device' },
+        node: { label: 'Exit node' },
+        last_handshake_at: { label: 'Last connected' },
+        rx_bytes: { label: 'Sent' }, # (the node's received: what the device sent)
+        tx_bytes: { label: 'Received' }
+      },
+      includes: %i[node wireguard_config],
+      secrets: %i[preshared_key],
+      actions: {
+        create: false, # (one per node, made with the device or the node)
+        delete: false, # (with its device)
+        download: { type: :member, download: true, permission: 'download', label: 'Download', icon: 'fa-download' }
+      }
+    }
+  end
+
+  def self.vs_download_actions = %w[download] # (a link the browser opens: the .conf file)
+
+  # the download's rule (the menu, and the request: WireguardPeersController)
+  def self.download_authorized_for?(user, record = nil, options = {})
+    record ? record.authorized_for?(user, 'download', options) : authorized_for?(user, 'download', options)
+  end
+
+  # site admins: every tunnel; a user: their devices'
+  def self.authorized_query(user, permission = 'read', options = {})
+    return none unless WireguardConfig.signed_in?(user)
+    return unscoped if user.admin? && permission.to_s != 'download'
+    return none unless OWNER_PERMISSIONS.include?(permission.to_s)
+
+    own = WireguardConfig.devices.where(configurable_id: user.id)
+    own = own.or(WireguardConfig.where(configurable_type: 'Server')) if user.admin? # (download: servers' tunnels, never a user's)
+    unscoped.joins(:wireguard_config).merge(own)
+  end
+
+  def self.authorized_for?(user, permission = 'read', options = {})
+    WireguardConfig.signed_in?(user) && (user.admin? || OWNER_PERMISSIONS.include?(permission.to_s))
+  end
+
+  # download: the device's owner, while it's active and the node enabled (a
+  # server's tunnel: site admins)
+  def authorized_for?(user, permission = 'read', options = {})
+    return false unless WireguardConfig.signed_in?(user)
+
+    config = wireguard_config
+    if permission.to_s == 'download'
+      return false unless config&.active? && node&.enabled?
+
+      config.device? ? config.configurable_id == user.id : user.admin?
+    else
+      user.admin? || (OWNER_PERMISSIONS.include?(permission.to_s) && config&.device? && config.configurable_id == user.id)
+    end
+  end
+
+  # config's new peer on node. Two made at once may pick the same address:
+  # the second is refused (the unique index; with replication, the cluster's
+  # unique claim: a :taken error), and picks again.
+  def self.allocate!(config, node, attempts: 5)
+    transaction(requires_new: true) { create!(wireguard_config: config, node:) }
+  rescue ActiveRecord::RecordNotUnique, ActiveRecord::RecordInvalid => e
+    raise if e.is_a?(ActiveRecord::RecordInvalid) && %i[ipv4 ipv6].none? { e.record.errors.of_kind?(it, :taken) }
+
+    (attempts -= 1).positive? ? retry : raise
+  end
+
+  def to_label = "#{wireguard_config&.to_label} on #{node&.to_label}"
+
+  # what this peer's tunnel routes: a device the servers its user may reach
+  # now; a server its node's tunnel subnets (the users' traffic comes back)
+  def routes
+    if wireguard_config.device?
+      Server.accessible_by(wireguard_config.configurable).includes(wireguard_config: :wireguard_peers)
+            .flat_map { it.destinations_on(node) }.uniq
+    else
+      [ node.tunnel_ipv4, node.tunnel_ipv6 ].compact.map { self.class.cidr(it) }
+    end
+  end
+
+  # its wg-quick config: the device's (or server's) side of the tunnel to node
+  def to_conf
+    config = wireguard_config
+    interface = [ "PrivateKey = #{config.private_key}", "Address = #{[ ipv4, ipv6 ].compact.map { self.class.cidr(it) }.join(', ')}" ]
+    interface << "DNS = #{node.dns.join(', ')}" if config.device? && node.dns.present?
+    interface << "MTU = #{node.mtu}" if node.mtu
+    peer = [ "PublicKey = #{node.public_key}", "PresharedKey = #{preshared_key}", "Endpoint = #{node.endpoint_with_port}",
+             "AllowedIPs = #{routes.join(', ')}" ]
+    peer << "PersistentKeepalive = #{config.persistent_keepalive}" if config.persistent_keepalive
+    "# #{config.to_label} via #{node.to_label}\n[Interface]\n#{interface.join("\n")}\n\n[Peer]\n#{peer.join("\n")}\n"
+  end
+
+  # wg-quick names the interface after the file: at most 15 of [a-zA-Z0-9_=+.-]
+  def conf_filename = "#{node.name.gsub(/[^a-zA-Z0-9_=+.-]+/, '-')[0, 15]}.conf"
+
+  private
+
+  def generate_preshared_key = self.preshared_key = WireguardKey.generate_preshared_key
+
+  def assign_addresses
+    return unless node
+
+    number = node.free_host_number
+    return errors.add(:node, 'has no free tunnel address') unless number
+
+    self.ipv4, self.ipv6 = node.addresses_at(number)
+  end
+
+  def addresses
+    errors.add(:base, 'needs a tunnel address') unless ipv4 || ipv6
+    return unless node
+
+    { ipv4: node.tunnel_ipv4, ipv6: node.tunnel_ipv6 }.each do |column, subnet|
+      address = self[column] or next
+      inside = subnet&.include?(address) && address.prefix == (address.ipv4? ? 32 : 128) &&
+               address != node.public_send(:"address_#{column}")
+      errors.add(column, 'is not a free host address in the node\'s subnet') unless inside
+    end
+  end
+
+  def not_a_nodes_own_config
+    errors.add(:wireguard_config, 'is a node\'s own: it has no peers') if wireguard_config&.node?
+  end
+end
