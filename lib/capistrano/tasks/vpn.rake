@@ -17,6 +17,16 @@ require 'json'
 namespace :vpn do
   def vpn_node_settings(server) = (server.properties.fetch(:vpn) || {}).transform_keys(&:to_sym)
 
+  # the UDP port its devices dial (vpn: { port: }; the app's default; never
+  # the replication mesh's 51820 on a server in the mesh)
+  def vpn_port(server)
+    port = vpn_node_settings(server).fetch(:port, 51_821)
+    port = Integer(port, exception: false)
+    abort("#{server.hostname}: vpn: { port: } must be a UDP port, 1 to 65535") unless port&.between?(1, 65_535)
+    abort("#{server.hostname}: vpn: { port: 51820 } is the replication mesh's (wg0): pick another") if port == 51_820 && server.properties.fetch(:mesh)
+    port
+  end
+
   # the replication role the app logs its peers in as
   def vpn_replication_role
     File.read('config/initializers/vue_scaffold.rb')[/^\s*VueScaffold\.config\.replication_role\s*=\s*'(\w+)'/, 1] || 'vs_peer'
@@ -57,7 +67,7 @@ namespace :vpn do
       sysctl += "net.ipv6.conf.all.forwarding = 1\nnet.ipv6.conf.default.accept_ra = 2\nnet.ipv6.conf.all.accept_ra = 2\n" if settings[:tunnel_ipv6]
       sudo 'sysctl -q -p /etc/sysctl.d/90-vpn.conf' if root_file!('/etc/sysctl.d/90-vpn.conf', sysctl)
       # ufw, when it's on: the site and the node's WireGuard port
-      port = settings.fetch(:listen_port, 51_821)
+      port = vpn_port(server)
       if test(:sudo, *VueScaffold::CapistranoSudo.args('ufw status | grep -q "Status: active"'))
         sudo "ufw allow 80/tcp && ufw allow 443/tcp && ufw allow #{port}/udp"
       end
@@ -70,9 +80,9 @@ namespace :vpn do
     on roles(:app) do |server|
       settings = vpn_node_settings(server)
       next warn("#{server.hostname}: no vpn: settings (config/deploy/#{fetch :stage}.rb): add its exit node in the app (VPN → Exit nodes)") if settings.empty?
-      allowed = %i[endpoint listen_port ipv4 ipv6 tunnel_ipv4 tunnel_ipv6 dns mtu description]
+      allowed = %i[name endpoint port ipv4 ipv6 tunnel_ipv4 tunnel_ipv6 dns mtu description]
       abort "#{server.hostname}: vpn: #{(settings.keys - allowed).join(', ')}? (#{allowed.join(', ')})" if (settings.keys - allowed).any?
-      attributes = settings.merge(name: vpn_node_name(server))
+      attributes = settings.except(:name, :port).merge(name: vpn_node_name(server), listen_port: vpn_port(server))
       script = <<~RUBY
         attributes = JSON.parse(ENV.fetch('VPN_NODE_ATTRIBUTES'))
         if Node.exists?(name: attributes['name'])

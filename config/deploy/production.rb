@@ -1,13 +1,18 @@
 # The exit nodes, one line each (a brand new Debian or Ubuntu server; user: a
 # sudo user there, its password asked once a run):
 #
-#   vs_node:  its name (replication's, and the app's Node: VPN_NODE)
+#   vs_node:  its replication node name (the exit node's too, without a name:)
 #   mesh:     its address on the replication mesh (wg0, 10.77.0.0/24); leave
 #             vs_node's mesh out on a single server: replication stays off
 #   vpn:      the exit node made in the app the first time (VPN → Exit nodes;
 #             changed there afterwards, never by the deploy):
-#               endpoint     the name or address devices dial (its UDP port open)
-#               listen_port  51821 by default (51820: the replication mesh's)
+#               name         the exit node's name (the app runs as it:
+#                            VPN_NODE; the devices' .conf files are named
+#                            after it); vs_node: when left out
+#               endpoint     the name or address devices dial
+#               port         the UDP port they dial: 51821 by default (not
+#                            51820 in a mesh: the replication's); opened
+#                            in ufw when it's on
 #               tunnel_ipv4  the subnet its devices' addresses come from, the
 #                            node itself the first (.0.1): one /16 per node,
 #                            10.100.0.0/16, 10.101.0.0/16, 10.102.0.0/16, ...
@@ -19,13 +24,13 @@
 #   ntp:      :hetzner, :aws or [servers] (detected otherwise)
 #
 # server 'node1.vpn.example.org', user: 'vpn', roles: %i[app db web], vs_node: 'node1', mesh: '10.77.0.1',
-#        vpn: { endpoint: 'node1.vpn.example.org', tunnel_ipv4: '10.100.0.0/16', ipv4: '203.0.113.10', dns: %w[1.1.1.1] }
+#        vpn: { name: 'helsinki', endpoint: 'node1.vpn.example.org', port: 51821, tunnel_ipv4: '10.100.0.0/16', ipv4: '203.0.113.10', dns: %w[1.1.1.1] }
 # server 'node2.vpn.example.org', user: 'vpn', roles: %i[app db web], vs_node: 'node2', mesh: '10.77.0.2',
-#        vpn: { endpoint: 'node2.vpn.example.org', tunnel_ipv4: '10.101.0.0/16', ipv4: '203.0.113.20', dns: %w[1.1.1.1] }
+#        vpn: { name: 'falkenstein', endpoint: 'node2.vpn.example.org', port: 51821, tunnel_ipv4: '10.101.0.0/16', ipv4: '203.0.113.20', dns: %w[1.1.1.1] }
 # server 'node3.vpn.example.org', user: 'vpn', roles: %i[app db web], vs_node: 'node3', mesh: '10.77.0.3',
-#        vpn: { endpoint: 'node3.vpn.example.org', tunnel_ipv4: '10.102.0.0/16', ipv4: '203.0.113.30', dns: %w[1.1.1.1] }
+#        vpn: { name: 'ashburn', endpoint: 'node3.vpn.example.org', port: 51821, tunnel_ipv4: '10.102.0.0/16', ipv4: '203.0.113.30', dns: %w[1.1.1.1] }
 #
 # A single exit node, no replication:
 #
-# server 'vpn.example.org', user: 'vpn', roles: %i[app db web], vs_node: 'node1',
-#        vpn: { endpoint: 'vpn.example.org', tunnel_ipv4: '10.100.0.0/16' }
+# server 'vpn.example.org', user: 'vpn', roles: %i[app db web],
+#        vpn: { name: 'hub1', endpoint: 'vpn.example.org', port: 443, tunnel_ipv4: '10.100.0.0/16' }

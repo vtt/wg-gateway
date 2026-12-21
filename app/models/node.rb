@@ -28,10 +28,10 @@ class Node < ApplicationRecord
 
   def self.vs_untracked_columns = %w[synced_at sync_error]
 
-  # the node this app instance runs on: the one named as the instance (its replication name
-  # in config/replication.yml node:, or VPN_NODE when replication is off); nil
-  # on an instance that runs on no node
-  def self.local_name = VueScaffold::Replication.settings&.node || ENV['VPN_NODE'].presence
+  # the node this app instance runs on: VPN_NODE (the deploy sets it: vpn: {
+  # name: }), else its replication node name (config/replication.yml node:);
+  # nil on an instance that runs on no node
+  def self.local_name = ENV['VPN_NODE'].presence || VueScaffold::Replication.settings&.node
   def self.local = (name = local_name) && find_by(name:)
 
   def to_label = name

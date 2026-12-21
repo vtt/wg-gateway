@@ -51,8 +51,14 @@ namespace :setup do
 
   def service_commands(units_actions) = units_actions.flat_map { |unit, actions| actions.map { |action| "/usr/sbin/service #{unit} #{action}" } }
 
-  # this server's node name: vs_node: (replication's; without a mesh: VPN_NODE alone)
-  def vpn_node_name(server) = server.properties.fetch(:vs_node)&.to_s || abort("#{server.hostname}: no vs_node: on its server line (config/deploy/#{fetch :stage}.rb)")
+  # this server's exit node name, the app's VPN_NODE: vpn: { name: }, else
+  # vs_node: (replication's node name, which may differ from it)
+  def vpn_node_name(server)
+    vpn = server.properties.fetch(:vpn) || {}
+    name = (vpn[:name] || vpn['name'] || server.properties.fetch(:vs_node)).to_s
+    abort("#{server.hostname}: no exit node name: vpn: { name: } or vs_node: on its server line (config/deploy/#{fetch :stage}.rb)") if name.empty?
+    name
+  end
 
   # what the app reads to find its node, interface and files (config/initializers/vpn.rb)
   def vpn_env(server) = { 'VPN_NODE' => vpn_node_name(server), 'VPN_INTERFACE' => fetch(:vpn_interface), 'VPN_DIR' => fetch(:vpn_dir) }
