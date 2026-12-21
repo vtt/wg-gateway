@@ -1,0 +1,12 @@
+# Replication (several exit nodes, each serving its users from its own
+# database: vue_scaffold's docs/design/replication.md). Each server its own
+# file (shared/config/replication.yml); a deploy writes it from
+# config/deploy/<stage>.rb when it has no section for the environment, and
+# leaves it alone after. Without a section, replication is off.
+production:
+  node: helsinki                  # this node: [a-z0-9_], unique in the cluster (the app's Node of that name)
+  address: 10.77.0.1              # its PostgreSQL on the WireGuard mesh
+  password: <%= Rails.application.credentials.replication_password %>
+  seeds: [ 10.77.0.2 ]            # a node to join through
+  keep: 7d                        # changes kept at least this long (for new nodes)
+  jobs: { owner: helsinki }       # the node that runs the once-for-the-cluster jobs

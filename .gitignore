@@ -39,3 +39,6 @@ node_modules
 # (storage/wireguard: private keys)
 /storage/*
 !/storage/.keep
+
+# each server its own (shared/config/replication.yml: config/replication.yml.example)
+/config/replication.yml
