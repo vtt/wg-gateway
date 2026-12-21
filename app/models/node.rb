@@ -14,12 +14,15 @@ class Node < ApplicationRecord
   has_many :wireguard_peers, inverse_of: :node, dependent: :destroy
 
   scope :enabled, -> { where(enabled: true) }
+  # the nodes whose tunnel subnets overlap network (a CIDR: one holds the other)
+  scope :overlapping, ->(network) { where('nodes.tunnel_ipv4 && CAST(:network AS inet) OR nodes.tunnel_ipv6 && CAST(:network AS inet)', network: network.to_s) }
 
   validates :name, presence: true, uniqueness: true, format: { with: /\A[a-z0-9_]{1,32}\z/, message: 'is lowercase letters, digits and _ (at most 32): the name its app instance runs as' }
   validates :endpoint, presence: true
   validates :listen_port, numericality: { only_integer: true, in: 1..65_535 }
   validates :mtu, numericality: { only_integer: true, in: 1280..9000 }, allow_nil: true
   validate :tunnel_subnets
+  validate :tunnel_subnets_apart
 
   after_create :provision
 
@@ -130,6 +133,44 @@ class Node < ApplicationRecord
     # peers have addresses in them
     %i[tunnel_ipv4 tunnel_ipv6].each do |column|
       errors.add(column, 'cannot change while the node has peers') if persisted? && will_save_change_to_attribute?(column) && wireguard_peers.exists?
+    end
+  end
+
+  # A subnet is the node's alone: its interface takes the whole range, so it
+  # overlaps no other node's (a server behind NAT routes each node's subnet
+  # back through that node's tunnel; a device may have several up), no
+  # server's address or networks behind it (the node would send their
+  # traffic into its tunnel), and not the replication mesh.
+  def tunnel_subnets_apart
+    { tunnel_ipv4:, tunnel_ipv6: }.each do |column, subnet|
+      next unless subnet && errors[column].empty?
+
+      network = self.class.cidr(subnet)
+      Node.overlapping(network).where.not(id:).order(:name).each do
+        errors.add(column, "overlaps exit node #{it.name}'s #{[ it.tunnel_ipv4, it.tunnel_ipv6 ].compact.map { self.class.cidr(it) }.join(', ')}: each node needs a subnet of its own")
+      end
+      Server.where('servers.ipv4 && CAST(:network AS inet) OR servers.ipv6 && CAST(:network AS inet)', network:).order(:name).each do
+        errors.add(column, "holds server #{it.name}'s address (#{[ it.ipv4, it.ipv6 ].compact.join(', ')}): the node couldn't reach it")
+      end
+      WireguardConfig.where(configurable_type: 'Server').where('EXISTS (SELECT 1 FROM unnest(wireguard_configs.allowed_ips) n WHERE n && CAST(:network AS inet))', network:)
+                     .includes(:configurable).each do
+        errors.add(column, "overlaps the networks behind server #{it.configurable&.name} (#{it.allowed_ips.map { self.class.cidr(it) }.join(', ')})")
+      end
+      self.class.mesh_addresses.select { subnet.include?(it) }.each do
+        errors.add(column, "holds the replication mesh's address #{it}")
+      end
+    end
+  end
+
+  # the replication mesh's addresses this node knows (its own, its seeds); none without replication
+  def self.mesh_addresses
+    settings = VueScaffold::Replication.settings or return []
+    [ settings.address, *settings.seeds ].filter_map do |value|
+      text = value.to_s
+      host = text[/\A\[([^\]]+)\]/, 1] || (text.count(':') == 1 ? text.split(':').first : text) # (host[:port])
+      IPAddr.new(host)
+    rescue IPAddr::Error
+      nil # (a name)
     end
   end
 end

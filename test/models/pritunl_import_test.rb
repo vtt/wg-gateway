@@ -2,8 +2,9 @@ require 'test_helper'
 require 'bson'
 
 # A Pritunl mongodump (made here, a few documents per collection) imported:
-# organizations as groups, servers as teams, route addresses as servers in
-# every team routing to them, an organization on a server as an access route.
+# servers as teams, each with its security group ("VPN Team: <team>"), the
+# users of the organizations on it as its members; route addresses as servers
+# in every team routing to them; the group's access route to its team.
 class PritunlImportTest < ActiveSupport::TestCase
   setup do
     @dir = Dir.mktmpdir
@@ -21,6 +22,13 @@ class PritunlImportTest < ActiveSupport::TestCase
     write('servers', [
       server('Ops', 'online', [ ops ], [ route('198.51.100.1/32', 'gw'), route('198.51.100.2/32', 'web1.example.org'), route('virtual', nil) ]),
       server('Dev', 'offline', [ dev ], [ route('198.51.100.2/32', 'web1'), route('10.0.0.0/16', nil), route('0.0.0.0/0', nil) ])
+    ])
+    write('administrators', [
+      admin('jane', super_user: true),      # jane.doe, by first name
+      admin('jdoe', super_user: true),      # j + doe: jane.doe too
+      admin('ghost', super_user: true),     # nobody
+      admin('timer', super_user: true, disabled: true),
+      admin('helper', super_user: false)
     ])
     write('hosts', [ { _id: BSON::ObjectId.new, name: 'h1', status: 'online', public_address: 'h1.example.org', local_networks: [ '10.0.0.0/16' ] } ])
   end
@@ -50,27 +58,36 @@ class PritunlImportTest < ActiveSupport::TestCase
 
     jane = VueScaffold::User.find_by!(login: 'jane.doe')
     assert_equal [ 'Jane Doe', 'jane@example.invalid', nil ], [ jane.name, jane.email, jane.password_digest ]
-    assert_equal [ 'Pritunl: Dev', 'Pritunl: Ops' ], jane.memberships.joins(:group).where('groups.name LIKE ?', 'Pritunl:%').pluck('groups.name').sort
+    assert_equal [ 'VPN Team: Dev', 'VPN Team: Ops' ], jane.memberships.joins(:group).where('groups.name LIKE ?', 'VPN Team:%').pluck('groups.name').sort
     assert_equal %w[gw web1.example.org], jane.accessible_servers.order(:name).pluck(:name), 'through Ops (Dev is offline)'
 
     old = VueScaffold::User.find_by!(login: 'old.timer')
     assert_not old.enabled
-    assert_not old.memberships.joins(:group).find_by!(groups: { name: 'Pritunl: Dev' }).enabled
-    assert_nil VueScaffold::User.find_by(login: 'nomail')
+    assert_not old.memberships.joins(:group).find_by!(groups: { name: 'VPN Team: Dev' }).enabled
+    nomail = VueScaffold::User.find_by!(login: 'nomail')
+    assert_equal 'nomail@no-email.invalid', nomail.email
+    assert_empty nomail.memberships.joins(:group).where('groups.name LIKE ?', 'VPN Team:%'), 'in no group'
     assert_nil VueScaffold::User.find_by(login: 'twin')
     assert_nil VueScaffold::User.find_by(login: 'cert'), 'Pritunl\'s own certificates aren\'t users'
 
-    assert_equal 2, AccessRoute.where(grantee_type: 'VueScaffold::Group').count
-    assert_equal 'Team: Ops', Team.find_by!(name: 'Ops').group.name
+    assert_equal 2, AccessRoute.count
     assert_equal %w[Dev Ops], Team.authorized_query(jane, 'read').pluck(:name).sort, 'her groups read their teams'
     assert_equal [ '10.0.0.0/16', 'gw', 'web1.example.org' ], Server.authorized_query(jane, 'read').pluck(:name).sort, 'and their servers'
-    assert_equal 2, AccessRoute.authorized_query(jane, 'read').where(grantee_type: 'VueScaffold::Group').count
-    assert_equal 'VPN: Administrators', VueScaffold::Group.find_by!(name: 'Pritunl: Ops').parent.name
+    assert_equal 2, AccessRoute.authorized_query(jane, 'read').count
+    ops = VueScaffold::Group.find_by!(name: 'VPN Team: Ops')
+    assert_equal 'VPN: Administrators', ops.parent.name
+    assert_equal %w[dashboard read], ops.permissions.pluck(:name).sort, 'Home too'
+    assert jane.site_permission?('dashboard')
+    assert_equal Team.find_by!(name: 'Ops').security_group_attributes[:description], ops.description, 'as Create security group makes it'
+    assert_nil Team.find_by!(name: 'Ops').description
+    assert_empty VueScaffold::Group.where('name LIKE ? OR description LIKE ?', '%Pritunl%', '%Pritunl%')
+    assert_empty VueScaffold::Permission.where('description LIKE ?', '%Pritunl%')
   end
 
   test 'the report lists what wasn\'t imported, and the hosts' do
     out = run_import.string
-    assert_match(/user nomail: Pritunl: Ops: no email/, out)
+    assert_match(/nomail \(Ops\): no email in Pritunl; imported as nomail@no-email\.invalid, in no group/, out)
+    assert_match(/site_admin ghost: Pritunl super user: no user matches/, out)
     assert_match(/user twin: twin1@example\.invalid: another user named twin/, out)
     assert_match(/route virtual: Ops: client-to-client network/, out)
     assert_match(%r{route 0\.0\.0\.0/0: Dev: full tunnel}, out)
@@ -83,18 +100,30 @@ class PritunlImportTest < ActiveSupport::TestCase
     run_import
     assert_equal 'mine', team.reload.description
     assert_nil VueScaffold::User.find_by(login: 'jane.doe'), 'found by email'
-    assert_equal 2, jane.memberships.joins(:group).where('groups.name LIKE ?', 'Pritunl:%').count
+    assert_equal 2, jane.memberships.joins(:group).where('groups.name LIKE ?', 'VPN Team:%').count
 
     before = counts
     run_import
     assert_equal before, counts
   end
 
+  test 'an organization on two servers: its users in both teams\' groups; a group made on the team first is used' do
+    made = Team.create!(name: 'Ops')
+    made.create_group!(VueScaffold::User.create!(login: 'root', name: 'Root', email: 'root@example.invalid', password: 'Secret-pass-123', admin: true))
+    servers = File.binread(File.join(@dir, 'servers.bson'))
+    ops_id = Hash.from_bson(BSON::ByteBuffer.new(servers))['organizations'].first
+    File.binwrite(File.join(@dir, 'servers.bson'), servers + server('Shared', 'online', [ ops_id ], [ route('198.51.100.9/32', 'shared') ]).to_bson.to_s)
+    run_import
+    assert_equal 1, VueScaffold::Group.where(name: 'VPN Team: Ops').count
+    jane = VueScaffold::User.find_by!(login: 'jane.doe')
+    assert_equal [ 'VPN Team: Dev', 'VPN Team: Ops', 'VPN Team: Shared' ], jane.memberships.joins(:group).where('groups.name LIKE ?', 'VPN Team:%').pluck('groups.name').sort
+  end
+
   test 'a login taken by someone else is not merged into them' do
     VueScaffold::User.create!(login: 'old.timer', name: 'Other', email: 'other@example.invalid', password: 'Secret-pass-123')
     out = run_import.string
     assert_match(/user old\.timer: old@example\.invalid: the login is taken/, out)
-    assert_empty VueScaffold::User.find_by!(login: 'old.timer').memberships.joins(:group).where('groups.name LIKE ?', 'Pritunl:%')
+    assert_empty VueScaffold::User.find_by!(login: 'old.timer').memberships.joins(:group).where('groups.name LIKE ?', 'VPN Team:%')
   end
 
   test 'a missing dump says so' do
@@ -106,6 +135,23 @@ class PritunlImportTest < ActiveSupport::TestCase
   def counts = [ VueScaffold::Group, VueScaffold::User, VueScaffold::Membership, VueScaffold::Permission, Team, Server, TeamServer, AccessRoute ].map(&:count)
 
   def run_import = StringIO.new.tap { PritunlImport.new(@dir, apply: true, out: it).run }
+
+  test 'Pritunl\'s enabled super users: the one user each matches made a site admin; none other' do
+    out = run_import.string
+    assert VueScaffold::User.find_by!(login: 'jane.doe').admin?, 'jane and jdoe both match her'
+    assert_not VueScaffold::User.find_by!(login: 'old.timer').admin?, 'a disabled super user'
+    assert_equal [ 'jane.doe' ], VueScaffold::User.where(admin: true).pluck(:login)
+    assert_match(/Pritunl super user jane: jane\.doe made a site admin/, out)
+
+    VueScaffold::User.create!(login: 'root', name: 'Root', email: 'root@example.invalid', password: 'Secret-pass-123', admin: true) # (the last site admin stays one)
+    VueScaffold::User.create!(login: 'jane.roe', name: 'Jane Roe', email: 'roe@example.invalid', password: 'Secret-pass-123')
+    VueScaffold::User.find_by!(login: 'jane.doe').update!(admin: false)
+    out = run_import.string
+    assert_match(/site_admin jane: Pritunl super user: matches jane\.doe, jane\.roe/, out)
+    assert_not VueScaffold::User.find_by!(login: 'jane.roe').admin?, 'two match: neither made one by it'
+  end
+
+  def admin(username, super_user:, disabled: false) = { _id: BSON::ObjectId.new, username:, super_user:, disabled:, password: 'x' }
 
   def write(collection, documents)
     File.binwrite(File.join(@dir, "#{collection}.bson"), documents.map { it.to_bson.to_s }.join)

@@ -3,6 +3,6 @@ module VPNGroup
   extend ActiveSupport::Concern
 
   included do
-    has_many :access_routes, as: :grantee, inverse_of: :grantee, dependent: :destroy
+    has_many :access_routes, inverse_of: :group, dependent: :destroy # (what its members reach)
   end
 end

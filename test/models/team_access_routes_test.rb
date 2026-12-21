@@ -12,8 +12,9 @@ class TeamAccessRoutesTest < ActiveSupport::TestCase
     @web = Team.create!(name: 'web')
     @app1 = Server.create!(name: 'app1', teams: [ @web ], ipv4: '203.0.113.11')
     @app2 = Server.create!(name: 'app2', teams: [ @web ], ipv4: '203.0.113.12')
-    @db = Server.create!(name: 'db', ipv4: '203.0.113.20') # on its own
-    AccessRoute.create!(target: @web, grantee: @alice)
+    @db = Server.create!(name: 'db', ipv4: '203.0.113.20') # in no team
+    @alices = group_of(@alice)
+    AccessRoute.create!(team: @web, group: @alices)
   end
 
   test 'a team grant reaches every server in the team, and those added later' do
@@ -23,23 +24,23 @@ class TeamAccessRoutesTest < ActiveSupport::TestCase
     assert_empty @bob.accessible_servers
   end
 
-  test 'team and server grants add up; a group gets its team too' do
-    AccessRoute.create!(target: @db, grantee: @alice)
-    assert_equal %w[app1 app2 db], @alice.accessible_servers.order(:name).pluck(:name)
-
-    ops = VueScaffold::Group.create!(name: 'ops')
-    VueScaffold::Membership.create!(group: ops, user: @bob)
-    AccessRoute.create!(target: @web, grantee: ops)
-    assert_equal %w[app1 app2], @bob.accessible_servers.order(:name).pluck(:name)
+  test 'a server in no team is reached by nobody' do
+    assert_not_includes @alice.accessible_servers, @db
+    assert_not AccessRoute.reflect_on_association(:target), 'routes go to teams only'
   end
 
-  test 'a disabled team\'s routes reach nothing; a server\'s own routes and other teams\' still do; a disabled server nothing' do
-    AccessRoute.create!(target: @app1, grantee: @bob) # (its own route)
+  test 'only through a group: its enabled members, while it is enabled' do
+    VueScaffold::Membership.create!(group: @alices, user: @bob, enabled: false)
+    assert_empty @bob.accessible_servers, 'a disabled membership'
+    @alices.update!(enabled: false)
+    assert_empty @alice.accessible_servers, 'a disabled group'
+  end
+
+  test 'a disabled team\'s routes reach nothing; other teams\' still do; a disabled server nothing' do
     ops = Team.create!(name: 'ops', servers: [ @app2 ])
-    AccessRoute.create!(target: ops, grantee: @alice)
+    AccessRoute.create!(team: ops, group: @alices)
     @web.update!(enabled: false)
     assert_equal %w[app2], @alice.accessible_servers.pluck(:name), 'app2 through ops'
-    assert_equal %w[app1], @bob.accessible_servers.pluck(:name), 'its own route: whatever its teams'
 
     @web.update!(enabled: true)
     @app2.update!(enabled: false)
@@ -50,7 +51,7 @@ class TeamAccessRoutesTest < ActiveSupport::TestCase
     ops = Team.create!(name: 'ops')
     ops.servers << @app1
     assert_equal [ @web, ops ].map(&:name).sort, @app1.reload.teams.pluck(:name).sort
-    AccessRoute.create!(target: ops, grantee: @bob)
+    AccessRoute.create!(team: ops, group: group_of(@bob))
     assert_equal %w[app1], @bob.accessible_servers.pluck(:name)
     assert_equal %w[app1 app2], @alice.accessible_servers.order(:name).pluck(:name)
 
@@ -63,32 +64,29 @@ class TeamAccessRoutesTest < ActiveSupport::TestCase
     assert Server.exists?(@app2.id)
   end
 
-  test 'a grant is to a team or a server, of a user or a group, once a pair' do
-    assert_not AccessRoute.new(grantee: @bob).valid?, 'no target'
-    assert_not AccessRoute.new(target: @web).valid?, 'no grantee'
-    assert_not AccessRoute.new(target: @alice, grantee: @bob).valid?, 'a user is no target'
-    assert_not AccessRoute.new(target: @web, grantee: @db).valid?, 'a server is no grantee'
-    assert_not AccessRoute.new(target: @web, grantee: @alice).valid?, 'already granted'
-    assert AccessRoute.new(target: @db, grantee: @alice).valid?, 'another target: a pair of its own'
+  test 'a grant is of a group to a team, once a pair' do
+    assert_not AccessRoute.new(group: @alices).valid?, 'no team'
+    assert_not AccessRoute.new(team: @web).valid?, 'no group'
+    assert_not AccessRoute.new(team: @web, group: @alices).valid?, 'already granted'
+    assert AccessRoute.new(team: Team.create!(name: 'ops'), group: @alices).valid?, 'another team: a pair of its own'
 
     # (the database's checks, whatever writes it)
-    row = { target_type: 'Team', target_id: @web.id, grantee_type: 'VueScaffold::User', grantee_id: @bob.id }
+    row = { team_id: @web.id, group_id: group_of(@bob).id }
     insert = ->(values) { AccessRoute.transaction(requires_new: true) { AccessRoute.insert!(values) } } # (a savepoint each: a refused one aborts it)
-    assert_raises(ActiveRecord::StatementInvalid) { insert.(row.merge(target_type: 'Node')) }
-    assert_raises(ActiveRecord::StatementInvalid) { insert.(row.merge(grantee_type: 'Team')) }
-    assert_raises(ActiveRecord::RecordNotUnique) { insert.(row.merge(grantee_id: @alice.id)) }
+    assert_raises(ActiveRecord::InvalidForeignKey) { insert.(row.merge(team_id: @app1.id)) }
+    assert_raises(ActiveRecord::InvalidForeignKey) { insert.(row.merge(group_id: @alice.id)) }
+    assert_raises(ActiveRecord::RecordNotUnique) { insert.(row.merge(group_id: @alices.id)) }
   end
 
-  test 'a user or a group deleted takes its grants along' do
-    assert_difference -> { AccessRoute.count }, -1 do
-      @alice.destroy!
-    end
+  test 'a group deleted takes its routes; a user deleted leaves the group\'s' do
+    assert_no_difference(-> { AccessRoute.count }) { @alice.destroy! }
+    assert_difference(-> { AccessRoute.count }, -1) { @alices.destroy! }
   end
 
   test 'a team deleted takes its links and routes; its servers stay' do
     @web.destroy!
     assert_empty TeamServer.where(team_id: @web.id)
-    assert_empty AccessRoute.where(target: @web)
+    assert_empty AccessRoute.where(team: @web)
     assert_equal 2, Server.where(id: [ @app1.id, @app2.id ]).count
   end
 

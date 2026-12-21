@@ -1,6 +1,6 @@
 require 'test_helper'
 
-# Home: the menu's order, the dashboard every user sees (their access and
+# Home: the menu's order, the dashboard a group's users see (their access and
 # tunnels), and the exit nodes a user reads through their own tunnels.
 class HomeTest < ScaffoldTestCase
   PASSWORD = 'Secret-pass-123'
@@ -11,15 +11,18 @@ class HomeTest < ScaffoldTestCase
     @web = Server.create!(name: 'web', teams: [ @team ], ipv4: '203.0.113.5')
     @john = VueScaffold::User.create!(login: 'john', name: 'John', email: 'john@example.invalid', password: PASSWORD)
     @admin = VueScaffold::User.create!(login: 'root', name: 'Root', email: 'root@example.invalid', password: PASSWORD, admin: true)
-    AccessRoute.create!(target: @team, grantee: @john)
+    @johns = group_of(@john)
+    @johns.permissions.create!(Team.dashboard_permission_attributes)
+    AccessRoute.create!(team: @team, group: @johns)
     @phone = @john.wireguard_configs.create!(name: 'phone')
   end
 
-  test 'every user joins VPN: Users, which holds the dashboard alone' do
-    group = VueScaffold::Group.find_by!(name: 'VPN: Users')
-    assert VueScaffold::Membership.exists?(group: group, user: @john)
-    assert_equal [ [ 'dashboard', nil, nil ] ], group.permissions.pluck(:name, :item_type, :item_id)
+  test 'Home is for the users in a group holding the dashboard: no VPN: Users, none for a user in no group' do
+    assert_not VueScaffold::Group.exists?(name: 'VPN: Users')
     assert @john.site_permission?('dashboard')
+    loner = VueScaffold::User.create!(login: 'loner', name: 'Loner', email: 'loner@example.invalid', password: PASSWORD)
+    assert_empty loner.memberships
+    assert_not loner.site_permission?('dashboard')
   end
 
   test 'the dashboard: a user\'s access and tunnels; nodes, replication and sign-ins for site admins' do

@@ -208,6 +208,10 @@ class WireguardConfig < ApplicationRecord
   # addresses the nodes' iptables rules don't know
   def allowed_ips_for_servers_only
     errors.add(:allowed_ips, 'are for servers only') if allowed_ips.present? && !server?
+    # (a network behind a server inside an exit node's tunnel subnet: that node couldn't route to it)
+    Array(allowed_ips).each do |network|
+      Node.overlapping(self.class.cidr(network)).order(:name).each { errors.add(:allowed_ips, "#{self.class.cidr(network)} overlaps exit node #{it.name}'s tunnel subnet") }
+    end
   end
 
   def device_limit

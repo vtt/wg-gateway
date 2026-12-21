@@ -12,7 +12,7 @@ class DevicesTest < ScaffoldTestCase
     @bob = user('bob')
     @admin = user('root', admin: true)
     @web = Server.create!(name: 'web', ipv4: '203.0.113.5')
-    AccessRoute.create!(target: @web, grantee: @alice)
+    AccessRoute.create!(team: Team.create!(name: 'web', servers: [ @web ]), group: group_of(@alice))
     @laptop = @alice.wireguard_configs.create!(name: 'laptop')
     @phone = @bob.wireguard_configs.create!(name: 'phone')
   end

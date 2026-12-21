@@ -13,6 +13,10 @@ module ActiveSupport
     # Setup all fixtures in test/fixtures/*.yml for all tests in alphabetical order.
     fixtures :all
 
-    # Add more helper methods to be used by all tests here...
+    # a group of these users (enabled members): access routes are granted to
+    # groups only
+    def group_of(*users, name: "#{users.map(&:login).join('+')} #{SecureRandom.hex(3)}")
+      VueScaffold::Group.create!(name:).tap { |group| users.each { VueScaffold::Membership.create!(group:, user: it) } }
+    end
   end
 end

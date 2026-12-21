@@ -2,39 +2,54 @@
 # files mongodump writes for its database), never its keys, certificates,
 # PINs or OTP secrets: users set a password (a reset) and add their devices.
 #
-#   organization         a group, "Pritunl: <name>" (under VPN: Administrators,
-#                        whose group admins manage its members), its client
-#                        users as members (a disabled user, a disabled membership)
+#   server               a team named after it, enabled while it's online,
+#                        and its security group, "VPN Team: <team>" (under VPN:
+#                        Administrators, whose group admins manage its
+#                        members; as the team's Create security group makes it)
 #   user (client)        a user: login its Pritunl name, found again by login,
 #                        else by email (one person in two organizations: one
-#                        user in two groups). No password: a reset sets one
-#   server               a team named after it, enabled while it's online
+#                        user). No password: a reset sets one. A member of
+#                        the group of each server its organization is on (a
+#                        disabled user, a disabled membership). Without an
+#                        email: <login>@no-email.invalid (the app requires
+#                        one), in no group
 #   route                a server per distinct address, in the team of every
 #                        Pritunl server routing to it (named after the route's
 #                        comment; every comment, when they differ, in its
 #                        description)
-#   organization on a    an access route: the organization's group to the
-#   server               team (Pritunl's own rule: an organization attached to
-#                        a server reaches every route of it), and the group's
-#                        read on the team and below it (its servers and their
-#                        routes, as the team's own group holds)
+#   organization on a    its users in the team's group (above), and the
+#   server               group's access route to the team (Pritunl's own rule:
+#                        an organization attached to a server reaches every
+#                        route of it), read on the team and below it (its
+#                        servers and their routes) and the dashboard
+#   organization         not imported: its users join the groups of the
+#                        servers it's on (on none: users, in no group)
 #
 # Not imported, and listed in the report: client-to-client ("virtual") and
 # full-tunnel (0.0.0.0/0, ::/0) routes, which this app doesn't route; users
-# without an email (the app requires one) or whose name another user with a
-# different email has too (the login is unique): added by hand. Pritunl's
-# hosts aren't exit nodes: the report lists them and the DNS its servers push.
+# whose name another user with a different email has too (the login is
+# unique): added by hand. Pritunl's hosts aren't exit nodes: the report lists
+# them and the DNS its servers push.
+#
+# Pritunl's administrators are accounts of their own (a username, no email):
+# its enabled super users make the users they match site admins (the same
+# login, else the one login it is without dots, by first name, or by first
+# initial and last name); one matching none or several is listed, not made.
+# The other administrators aren't imported.
 #
 # A dry run unless applied: everything is written in one transaction, and
 # rolled back, so the report is what applying would do. Run again, it adds
 # only what's missing (records are found by name, a server by its address, a
 # user by login or email) and changes nothing that exists.
 class PritunlImport
-  PREFIX = 'Pritunl: '
   class DumpMissing < StandardError; end
 
   # the report's rows, in this order
-  KINDS = %i[groups users memberships teams permissions servers team_servers access_routes routes].freeze
+  KINDS = %i[groups users memberships teams permissions servers team_servers access_routes routes site_admins].freeze
+
+  # the address a user without one in Pritunl gets (the app requires one;
+  # .invalid never delivers: set the real one on their profile)
+  NO_EMAIL_DOMAIN = 'no-email.invalid'
 
   NOT_ROUTED = { 'virtual' => 'client-to-client network', '0.0.0.0/0' => 'full tunnel', '::/0' => 'full tunnel' }.freeze
 
@@ -56,13 +71,19 @@ class PritunlImport
     clients = documents('users').select { it['type'] == 'client' }
     servers = documents('servers')
     hosts = @dump.join('hosts.bson').exist? ? documents('hosts') : []
+    administrators = @dump.join('administrators.bson').exist? ? documents('administrators') : []
 
     ActiveRecord::Base.transaction(requires_new: true) do
-      groups = organizations.transform_values { import_group(it) }
-      import_users(clients, groups)
       teams = servers.to_h { [ it['_id'].to_s, import_team(it) ] }
+      # (a group per team an organization is on)
+      groups = servers.select { it['organizations'].present? }.to_h { [ it['_id'].to_s, (import_group(teams[it['_id'].to_s]) if teams[it['_id'].to_s]) ] }.compact
+      groups_of = organizations.keys.index_with do |org_id|
+        servers.select { |server| server['organizations'].map(&:to_s).include?(org_id) }.filter_map { groups[it['_id'].to_s] }
+      end
+      import_users(clients, organizations, groups_of)
       import_servers(servers, teams)
       import_access_routes(servers, teams, groups)
+      import_site_admins(administrators)
       raise ActiveRecord::Rollback unless @apply
     end
     note_hosts(hosts, servers)
@@ -82,20 +103,19 @@ class PritunlImport
     [].tap { |all| all << Hash.from_bson(buffer) while buffer.length.positive? }
   end
 
-  def import_group(organization)
-    name = "#{PREFIX}#{organization['name']}"
-    found = VueScaffold::Group.find_by(name: name)
+  # the team's security group (one already named so: used, as it is)
+  def import_group(team)
+    found = VueScaffold::Group.find_by(name: team.security_group_name)
     return found.tap { result.count(:groups, :existing) } if found
 
-    created(:groups, VueScaffold::Group.new(name: name, parent_id: Team.administrators_group!.id,
-                                            description: "Imported from Pritunl: the organization #{organization['name']}'s users"))
+    created(:groups, VueScaffold::Group.new(team.security_group_attributes))
   end
 
   # one user per person (their records in each organization share an email),
-  # and a membership per organization
-  def import_users(clients, groups)
+  # a member of the groups of the servers their organizations are on
+  def import_users(clients, organizations, groups_of)
     without_email, with_email = clients.partition { it['email'].blank? }
-    without_email.each { skip(:users, it['name'], "#{organization_name(it, groups)}: no email (the app requires one)") }
+    import_users_without_email(without_email, organizations)
 
     people = with_email.group_by { it['email'].downcase }
     clashing = people.group_by { |_, records| records.first['name'].downcase }.select { |_, same_name| same_name.size > 1 }
@@ -108,17 +128,30 @@ class PritunlImport
       # (named differently in two organizations: the first.last one)
       records = records.sort_by { |record| [ -record['name'].count('._-'), -record['name'].length ] }
       user = find_or_create_user(records, email) or next
-      records.each do |record|
-        group = groups[record['org_id'].to_s] or next
+      # (enabled while one of their records there is)
+      records.flat_map { |record| groups_of.fetch(record['org_id'].to_s, []).map { [ it, !record['disabled'] ] } }
+             .group_by(&:first).each do |group, entries|
         next result.count(:memberships, :existing) if VueScaffold::Membership.exists?(group: group, user: user)
 
-        created(:memberships, VueScaffold::Membership.new(group: group, user: user, enabled: !record['disabled']))
+        created(:memberships, VueScaffold::Membership.new(group: group, user: user, enabled: entries.any?(&:last)))
       end
       record_names = records.map { it['name'] }.uniq
       note("#{email}: named #{record_names.join(', ')} in Pritunl; imported as #{user.login}") if record_names.size > 1
     end
     clients.flat_map { |record| Array(record['groups']).map { [ it, record['name'] ] } }.group_by(&:first).each do |name, members|
       note("Pritunl user group #{name} (#{members.map(&:last).uniq.join(', ')}): not imported")
+    end
+  end
+
+  # a user with a placeholder address, in no group (added to one by hand)
+  def import_users_without_email(records, organizations)
+    records.group_by { it['name'].downcase }.each do |login, same|
+      found = VueScaffold::User.find_by(login:)
+      next result.count(:users, :existing) if found
+
+      email = "#{login}@#{NO_EMAIL_DOMAIN}"
+      user = created(:users, VueScaffold::User.new(login:, name: display_name(same.first['name']), email:, enabled: same.any? { !it['disabled'] }))
+      note("#{login} (#{same.map { organization_name(it, organizations) }.uniq.join(', ')}): no email in Pritunl; imported as #{email}, in no group") if user
     end
   end
 
@@ -146,7 +179,7 @@ class PritunlImport
     found = Team.find_by(name: server['name'])
     return found.tap { result.count(:teams, :existing) } if found
 
-    created(:teams, Team.new(name: server['name'], enabled: server['status'] == 'online', description: 'Imported from Pritunl'))
+    created(:teams, Team.new(name: server['name'], enabled: server['status'] == 'online'))
   end
 
   # a server per distinct address, in the team of each Pritunl server
@@ -187,30 +220,58 @@ class PritunlImport
     nil
   end
 
+  # the team's group: an access route to it, and read on it
   def import_access_routes(servers, teams, groups)
     servers.each do |server|
       team = teams[server['_id'].to_s] or next
-      note("#{server['name']}: no organization attached, so no access route") if server['organizations'].empty?
+      note("#{server['name']}: no organization attached, so no group or access route") if server['organizations'].empty?
       note("#{server['name']}: Pritunl server groups #{server['groups'].join(', ')} not imported") if server['groups'].present?
-      server['organizations'].each do |id|
-        group = groups[id.to_s] or next
-        import_permission(group, team)
-        next result.count(:access_routes, :existing) if AccessRoute.exists?(target: team, grantee: group)
+      group = groups[server['_id'].to_s] or next
+      import_permission(group, team)
+      next result.count(:access_routes, :existing) if AccessRoute.exists?(team:, group:)
 
-        created(:access_routes, AccessRoute.new(target: team, grantee: group, enabled: true))
-      end
+      created(:access_routes, AccessRoute.new(team:, group:, enabled: true))
     end
   end
 
   # read on the team, itself and below it (its servers and their access
-  # routes), as its own "Team: <name>" group holds: the members see what
-  # they reach
+  # routes): the members see what they reach
+  # (and the dashboard: Home)
   def import_permission(group, team)
-    attributes = { name: 'read', item_type: 'Team', item_id: team.id }
-    return result.count(:permissions, :existing) if group.permissions.exists?(attributes)
+    [ team.security_permission_attributes, Team.dashboard_permission_attributes ].each do |attributes|
+      next result.count(:permissions, :existing) if group.permissions.exists?(attributes.slice(:name, :item_type, :item_id))
 
-    created(:permissions, group.permissions.build(attributes.merge(permissible_self: true, permissible_descendants: true,
-                                                                   description: 'Imported from Pritunl: the team its organization was on')))
+      created(:permissions, group.permissions.build(attributes))
+    end
+  end
+
+  # Pritunl's super users (enabled) are site admins: each matched to one
+  # user by its username, which is no login of the clients' first.last
+  # kind: the same login, else the one login it is with the dots taken out,
+  # its first name, or its first initial and last name. Matched to none or
+  # several: not made one, and listed.
+  def import_site_admins(administrators)
+    administrators.select { it['super_user'] && !it['disabled'] }.each do |administrator|
+      username = administrator['username'].to_s.downcase
+      users = site_admin_candidates(username)
+      next skip(:site_admins, username, users.empty? ? 'Pritunl super user: no user matches' : "Pritunl super user: matches #{users.map(&:login).sort.join(', ')}") unless users.one?
+
+      user = users.first
+      next result.count(:site_admins, :existing) if user.admin?
+
+      user.admin = true
+      created(:site_admins, user) and note("Pritunl super user #{username}: #{user.login} made a site admin")
+    end
+  end
+
+  def site_admin_candidates(username)
+    exact = VueScaffold::User.where(login: username).to_a
+    return exact if exact.any?
+
+    VueScaffold::User.where(immutable: false).select do |user|
+      first, last = user.login.split('.', 2)
+      user.login.delete('.') == username || (last && (first == username || "#{first[0]}#{last}" == username))
+    end
   end
 
   def note_hosts(hosts, servers)
@@ -222,7 +283,7 @@ class PritunlImport
     note("DNS the Pritunl servers push: #{dns.join(', ')} (set each exit node's own)") if dns.any?
   end
 
-  def organization_name(record, groups) = groups[record['org_id'].to_s]&.name || 'no organization'
+  def organization_name(record, organizations) = organizations[record['org_id'].to_s]&.dig('name') || 'no organization'
 
   # saved, or listed with its errors (the rest goes on)
   def created(kind, record)

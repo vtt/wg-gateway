@@ -4,13 +4,14 @@ class NodeSyncTest < ActiveSupport::TestCase
   include ActiveJob::TestHelper
   # The machine, faked: records the root commands, answers `wg show dump`.
   class FakeShell
-    attr_accessor :interface_up, :dump, :fail_on
+    attr_accessor :interface_up, :dump, :fail_on, :addresses_up
     attr_reader :commands
 
     def initialize
       @commands = []
       @interface_up = false
       @dump = ''
+      @addresses_up = []
     end
 
     def run(*command, allow_failure: false)
@@ -23,6 +24,7 @@ class NodeSyncTest < ActiveSupport::TestCase
     end
 
     def interface?(_name) = interface_up
+    def addresses(_name) = addresses_up
     def forwarding?(_family) = true
   end
 
@@ -40,9 +42,11 @@ class NodeSyncTest < ActiveSupport::TestCase
     @nas = Server.create!(name: 'nas')
     @nas.create_wireguard_config!(allowed_ips: [ '192.168.50.0/24' ])
     Server.create!(name: 'secret', ipv4: '203.0.113.9')
-    AccessRoute.create!(target: @web, grantee: @alice)
-    AccessRoute.create!(target: @nas, grantee: ops)
-    AccessRoute.create!(target: @web, grantee: @carol)
+    @web_team = Team.create!(name: 'web', servers: [ @web ])
+    @alices = group_of(@alice)
+    AccessRoute.create!(team: @web_team, group: @alices)
+    AccessRoute.create!(team: Team.create!(name: 'nas', servers: [ @nas ]), group: ops)
+    AccessRoute.create!(team: @web_team, group: group_of(@carol))
     @laptop = @alice.wireguard_configs.create!(name: 'laptop')
     @phone = @bob.wireguard_configs.create!(name: 'phone')
     @carol.wireguard_configs.create!(name: 'pc')
@@ -86,7 +90,7 @@ class NodeSyncTest < ActiveSupport::TestCase
   end
 
   test 'a grant taken away takes its rules both ways: its open connections are cut too' do
-    AccessRoute.where(grantee: @alice).destroy_all
+    AccessRoute.where(group: @alices).destroy_all
     v4 = sync.rules(4)
     refute_match %r{-s #{peer(@laptop).ipv4}/32 }, v4
     refute_match %r{-d #{peer(@laptop).ipv4}/32 }, v4, 'its replies too'
@@ -116,10 +120,26 @@ class NodeSyncTest < ActiveSupport::TestCase
     assert sync.run!
     assert_empty @shell.commands.reject { it.first(2) == %w[wg show] }
 
-    AccessRoute.create!(target: @web, grantee: @bob)
+    AccessRoute.create!(team: @web_team, group: group_of(@bob))
     assert sync.run!
     assert(@shell.commands.any? { it.first == 'iptables-restore' })
     assert_includes @dir.join('rules.v4').read, "-s #{peer(@phone).ipv4}/32 -d 203.0.113.5/32"
+  end
+
+  test 'a stale address (the subnet changed) is flushed before its own is set; never otherwise' do
+    @shell.interface_up = true
+    @shell.addresses_up = [ '10.10.0.1/24', 'fd10:10::1/64' ]
+    assert sync.run!
+    refute_includes @shell.commands, %w[ip address flush dev wg-vpn scope global], 'only its own'
+
+    @shell.commands.clear # (a fresh directory: no digest, so it applies again)
+    @shell.addresses_up = [ '10.10.0.1/16', '10.10.0.1/24', 'fd10:10::1/64' ]
+    fresh = NodeSync.new(@hub.reload, interface: 'wg-vpn', dir: Pathname(Dir.mktmpdir('node_sync')), shell: @shell)
+    assert fresh.run!
+    flush = @shell.commands.index(%w[ip address flush dev wg-vpn scope global])
+    assert flush, 'the stale /16 taken off'
+    assert flush < @shell.commands.index([ 'ip', 'address', 'replace', '10.10.0.1/24', 'dev', 'wg-vpn' ])
+    assert_includes fresh.privileged_commands, %w[ip address flush dev wg-vpn scope global], 'a sudo rule of its own'
   end
 
   test 'a missing interface (a reboot) is set up again' do

@@ -1,7 +1,6 @@
-# "Add access route" in a Team's or a Server's context menu: a form for a new
-# AccessRoute to that team or server (granted to a user or a group: a type,
-# then one of its records, as the Access routes form offers them), made
-# without leaving the list.
+# "Add access route" in a Team's context menu: a form for a new AccessRoute
+# to that team (granted to a group: its enabled members reach the team's
+# servers), made without leaving the list.
 #
 # The model declares the action (ACTION, in vs_config actions:) and puts
 # Actions in its ScaffoldActions. Offered to whoever may create grants, on
@@ -23,13 +22,12 @@ module AddsAccessRoutes
   # (ScaffoldActions: run by the request's handler, with its @model, @record,
   # @user, params and helpers)
   module Actions
-    GRANT_FIELDS = %w[grantee_type grantee_id enabled starts_at expires_at description].freeze
-    GRANTEE_LABELS = { 'VueScaffold::User' => 'User', 'VueScaffold::Group' => 'Group' }.freeze
+    GRANT_FIELDS = %w[group_id enabled starts_at expires_at description].freeze
 
-    # GET: the form (or some of its fields, refreshed: a type chosen, a
-    # select searched); POST: the grant made from it
+    # GET: the form (or some of its fields, refreshed: the group select
+    # searched or paged); POST: the grant made from it
     def action_add_access_route
-      access = AccessRoute.new(enabled: true, target: @record)
+      access = AccessRoute.new(enabled: true, team: @record)
       if @verb == 'POST'
         fields = GRANT_FIELDS.select { AccessRoute.authorized_column_for?(@user, 'create', it) }
         access.assign_attributes(params.permit(*fields).to_h)
@@ -46,6 +44,7 @@ module AddsAccessRoutes
       else
         refreshed = params['_refresh_'].is_a?(String) ? (JSON.parse(params['_refresh_']) rescue {}) : {}
         refreshed.each { |column, value| access[column] = value['value'] if GRANT_FIELDS.include?(column) && value.is_a?(Hash) && value.key?('value') }
+        refreshed['group'].then { access.group_id = it['value'] if it.is_a?(Hash) && it.key?('value') } # (the select's column)
         only = form_only
         path = @model.vs_member_path('add_access_route', id: @record.id)
         @json['_panel_'] = {
@@ -61,8 +60,7 @@ module AddsAccessRoutes
     private
 
     def add_access_route_fields(access)
-      [ add_access_route_grantee_type(access),
-        add_access_route_grantee(access),
+      [ add_access_route_group(access),
         add_access_route_field(access, 'enabled', 'checkbox', required: true),
         add_access_route_field(access, 'starts_at', 'datetime', description: 'None: from now'),
         add_access_route_field(access, 'expires_at', 'datetime', description: 'None: until revoked'),
@@ -70,27 +68,13 @@ module AddsAccessRoutes
         .select { AccessRoute.authorized_column_for?(@user, 'create', it['options']['column']) }
     end
 
-    # the grantee's type (a user or a group): choosing it refreshes the
-    # grantee's select, as the gem's polymorphic fields do
-    def add_access_route_grantee_type(access)
-      { 'batched' => nil, 'column' => 'grantee_type', 'label' => 'Granted to', 'value' => access.grantee_type, 'ui' => 'select',
-        'options' => { 'description' => 'A user, or a group (its enabled members)', 'required' => true, 'error' => nil, 'input' => false,
-                       'column' => 'grantee_type', 'dependencies' => [ 'grantee' ], 'select' => GRANTEE_LABELS.to_a }, 'validated' => true }
-    end
-
-    # one of that type's records the user may read: the gem's select,
-    # searched and paged (none until a type is chosen)
-    def add_access_route_grantee(access)
-      model = access.grantee_type.presence_in(AccessRoute::GRANTEE_TYPES)&.constantize
-      choices = if model
-        query = model.respond_to?(:authorized_query) ? model.authorized_query(@user) : model.unscoped
-        query = model.vs_select_scope(query) if model.respond_to?(:vs_select_scope)
-        select_records(model, query, value: access.grantee_id, search: select_search(params_select_options, 'grantee_id'), offset: select_offset(params_select_options, 'grantee_id'))
-      else
-        { 'select' => [] }
-      end
-      { 'batched' => nil, 'column' => 'grantee', 'label' => GRANTEE_LABELS.fetch(access.grantee_type, 'User or group'), 'value' => access.grantee_id, 'ui' => 'select',
-        'options' => { 'description' => nil, 'required' => true, 'error' => nil, 'input' => false }.merge(choices).merge('column' => 'grantee_id'), 'validated' => true }
+    # one of the groups the user may read: the gem's select, searched and paged
+    def add_access_route_group(access)
+      query = VueScaffold::Group.authorized_query(@user)
+      query = VueScaffold::Group.vs_select_scope(query) if VueScaffold::Group.respond_to?(:vs_select_scope)
+      choices = select_records(VueScaffold::Group, query, value: access.group_id, search: select_search(params_select_options, 'group_id'), offset: select_offset(params_select_options, 'group_id'))
+      { 'batched' => nil, 'column' => 'group', 'label' => 'Group', 'value' => access.group_id, 'ui' => 'select',
+        'options' => { 'description' => 'Its enabled members reach it', 'required' => true, 'error' => nil, 'input' => false }.merge(choices).merge('column' => 'group_id'), 'validated' => true }
     end
 
     def add_access_route_field(access, column, ui, required: false, description: nil)

@@ -3,29 +3,27 @@
 # behind NAT runs WireGuard as a peer of every node instead (its
 # wireguard_config), and is reached at its tunnel addresses on each, and the
 # networks behind it (its allowed_ips). It may be in teams (team_servers),
-# several or none: a route to a team reaches it too, while that team is
-# enabled. Its own routes don't depend on its teams.
+# several or none: it's reached only through them, by the groups with an
+# access route to an enabled team it's in (in no team: by nobody).
 #
-# Read by the groups that may read one of its teams' links ("Team: <name>":
-# the gem passes grants down belongs_to, and a server belongs to no team), as
-# well as by its own grants (VPN: Administrators: every server).
+# Read by the groups that may read one of its teams' links (a group granted
+# read on a team and below it: the gem passes grants down belongs_to, and a
+# server belongs to no team), as well as by its own grants (VPN:
+# Administrators: every server).
 class Server < ApplicationRecord
   scaffold :auditing
   include NodeSyncTrigger
-  include AddsAccessRoutes
 
   has_many :team_servers, inverse_of: :server, dependent: :destroy
   has_many :teams, through: :team_servers
   has_one :wireguard_config, as: :configurable, dependent: :destroy # behind NAT only
-  has_many :access_routes, as: :target, inverse_of: :target, dependent: :destroy
 
   scope :enabled, -> { where(enabled: true) }
-  # the servers a user may reach now: granted to them or to one of their
-  # groups, one by one, or by an enabled team they're in
+  # the servers a user may reach now: in an enabled team one of their
+  # groups has an active route to
   scope :accessible_by, lambda { |user|
-    grants = AccessRoute.active.granted_to(user)
-    by_team = TeamServer.joins(:team).merge(Team.enabled).where(team_id: grants.where(target_type: 'Team').select(:target_id))
-    enabled.where(id: grants.where(target_type: 'Server').select(:target_id)).or(enabled.where(id: by_team.select(:server_id)))
+    teams = Team.enabled.where(id: AccessRoute.active.granted_to(user).select(:team_id))
+    enabled.where(id: TeamServer.where(team_id: teams.select(:id)).select(:server_id))
   }
 
   # the grants, plus the servers of the team links the user may read (the
@@ -52,20 +50,14 @@ class Server < ApplicationRecord
         { name: 'vpn', label: 'VPN', icon: 'fa-network-wired', order: 100 }, # (site admins, and the groups granted these models)
         { name: 'vpn.servers', parent: 'vpn', label: 'Servers', icon: 'fa-server', order: 10 }
       ],
-      list: { columns: %i[name team_servers enabled ipv4 ipv6 description access_routes wireguard_config] },
+      list: { columns: %i[name team_servers enabled ipv4 ipv6 description wireguard_config] },
       create: { columns: %i[name description enabled ipv4 ipv6] },
       columns: {
         team_servers: { label: 'Teams', description: 'The teams it is in: their routes reach it' },
-        access_routes: { label: 'Access routes' },
         wireguard_config: { label: 'Tunnel (behind NAT)' }
       },
-      sorting: { name: :asc },
-      actions: AddsAccessRoutes::ACTION # (its context menu: a grant of this server)
+      sorting: { name: :asc }
     }
-  end
-
-  module ScaffoldActions
-    include AddsAccessRoutes::Actions
   end
 
   # where it is reached through node, as CIDRs: the routes in a download, the
@@ -82,5 +74,11 @@ class Server < ApplicationRecord
   def address_families
     errors.add(:ipv4, :invalid) if ipv4 && !ipv4.ipv4?
     errors.add(:ipv6, :invalid) if ipv6 && !ipv6.ipv6?
+    # (inside an exit node's tunnel subnet: that node would send its traffic into the tunnel)
+    { ipv4:, ipv6: }.each do |column, address|
+      next unless address && errors[column].empty?
+
+      Node.overlapping(self.class.cidr(address)).order(:name).each { errors.add(column, "is inside exit node #{it.name}'s tunnel subnet") }
+    end
   end
 end

@@ -20,8 +20,9 @@
 #                      user's device is a peer of every node: its download
 #                      holds one tunnel per node, with the same key pair
 #   access_routes      which users reach which servers: a grant of one team
-#                      or one server (its target), to one user or one group
-#                      (its grantee: the group's enabled members)
+#                      (every server in it) to one group (its enabled
+#                      members): a user reaches a server only through a
+#                      group, and only through a team the server is in
 #
 # How access is enforced: a node's iptables rules allow, for each user peer's
 # tunnel addresses, only the addresses of the servers its user was granted
@@ -53,15 +54,12 @@ class CreateVPNSchema < ActiveRecord::Migration[8.1]
       t.string :name, null: false
       t.string :description
       t.boolean :enabled, null: false, default: true # off: none of its servers is reached
-      t.uuid :group_id # its group ("Team: <name>", made with it): read on the team, its servers and their access routes
       t.integer :lock_version, null: false, default: 0
       t.jsonb :__vs_data__, null: false, default: {} # who created / updated it (VueScaffold::Auditable)
       t.timestamps null: false
     end
     add_index :teams, :name, unique: true
     add_index :teams, :enabled
-    add_index :teams, :group_id # (not unique: only the team's own callback sets it, and a unique value needs a cluster-wide claim)
-    add_foreign_key :teams, "#{platform_schema}.groups", column: :group_id, on_delete: :nullify
 
     create_table :servers, id: :uuid, default: -> { uuidv7 } do |t|
       t.string :name, null: false
@@ -193,15 +191,12 @@ class CreateVPNSchema < ActiveRecord::Migration[8.1]
     add_index :wireguard_peers, :created_at
     add_index :wireguard_peers, :updated_at
 
-    # a grant: one team (every server in it) or one server, to one user or one
-    # group (vue_scaffold's, in its schema); real foreign keys, so a deleted
-    # team, server, user or group takes its grants with it
-    # target: a Team (every server in it, those added later too) or a Server;
-    # grantee: a user or a group (its enabled members). Polymorphic, so no
-    # foreign keys: their models delete their routes (dependent: :destroy)
+    # a grant: one team (every server in it, those added later too) to one
+    # group (vue_scaffold's: its enabled members); a deleted team or group
+    # takes its routes
     create_table :access_routes, id: :uuid, default: -> { uuidv7 } do |t|
-      t.references :target, type: :uuid, polymorphic: true, null: false, index: false
-      t.references :grantee, type: :uuid, polymorphic: true, null: false, index: false
+      t.references :team, type: :uuid, null: false, index: false, foreign_key: { on_delete: :cascade }
+      t.uuid :group_id, null: false
       t.boolean :enabled, null: false, default: true
       t.string :description                          # why it was granted (a ticket, a project)
       t.datetime :starts_at                          # none: from now
@@ -210,12 +205,11 @@ class CreateVPNSchema < ActiveRecord::Migration[8.1]
       t.jsonb :__vs_data__, null: false, default: {} # who created / updated it (VueScaffold::Auditable)
       t.timestamps null: false
 
-      t.check_constraint "target_type IN ('Team', 'Server')", name: 'access_routes_target_type'
-      t.check_constraint "grantee_type IN ('VueScaffold::User', 'VueScaffold::Group')", name: 'access_routes_grantee_type'
       t.check_constraint 'expires_at IS NULL OR starts_at IS NULL OR expires_at > starts_at', name: 'access_routes_period'
     end
-    add_index :access_routes, %i[target_type target_id grantee_type grantee_id], unique: true, name: 'index_access_routes_on_target_and_grantee' # (one route a pair; a team's or server's routes)
-    add_index :access_routes, %i[grantee_type grantee_id] # a user's servers (with their groups')
+    add_index :access_routes, %i[team_id group_id], unique: true # (one route a pair; a team's routes)
+    add_index :access_routes, :group_id # a user's servers (their groups')
+    add_foreign_key :access_routes, "#{platform_schema}.groups", column: :group_id, on_delete: :cascade
     add_index :access_routes, :enabled
     add_index :access_routes, :expires_at
     add_index :access_routes, :created_at

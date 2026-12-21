@@ -48,14 +48,15 @@ Rails.application.config.to_prepare do
     # The dashboard at the root path (the Home menu): what the signed-in user
     # may reach and their tunnels; for site admins, the exit nodes, the
     # replication and sign-ins too. Shown to the groups holding the
-    # site-wide `dashboard` permission: "VPN: Users", which every user joins
-    # (VPNUser), and site admins. Blocks get the user judged: the simulated
+    # site-wide `dashboard` permission: VPN: Administrators, each team's
+    # security group ("VPN Team: <team>"), and site admins; a user in no such
+    # group has no access, and no Home. Blocks get the user judged: the simulated
     # one while a site admin simulates.
     config.dashboard do |d|
       signed_in = ->(user) { user.is_a?(VueScaffold::User) }
 
       d.table('My access', id: 'my_access', order: 10, if: signed_in, columns: %w[Server Teams Addresses],
-              empty: 'No access yet: an administrator adds your access routes') do |user|
+              empty: 'No access yet: an administrator adds you to a group with access') do |user|
         Server.accessible_by(WireguardConfig.acting(user)).includes(:teams).order(:name)
               .map { [ it.name, it.teams.map(&:name).sort.join(', '), [ it.ipv4, it.ipv6 ].compact.map(&:to_s).join(', ') ] }
       end

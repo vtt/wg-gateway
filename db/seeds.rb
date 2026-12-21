@@ -8,16 +8,11 @@
 #     MovieGenre.find_or_create_by!(name: genre_name)
 #   end
 
-# The VPN's groups: "VPN: Administrators" (every permission on every team
-# and below it), and each team's own group under it ("Team: <name>", made
-# with a team; here for teams made before, or whose group was deleted).
-# Seed one node: replication copies them to the others.
+# "VPN: Administrators": every permission on every team and every server,
+# and below them, and the dashboard (each team's security group, made with
+# its Create security group, holds the dashboard too: Home is for the users
+# in a group). Seed one node: replication copies it to the others.
 Team.administrators_group!
-Team.find_each(&:create_group!)
-
-# "VPN: Users" (the dashboard), every user in it, those made before too.
-VPNUser.users_group!
-VueScaffold::User.where(immutable: false).find_each(&:join_vpn_users)
 
 # The menu: Home, VPN, Devices (Tunnels below it), Security, Maintenance,
 # then the gem's Replication; the profile is always last. Home opens the

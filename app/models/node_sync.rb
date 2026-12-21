@@ -13,7 +13,7 @@
 # - iptables (and ip6tables), in chains of its own, replaced whole and
 #   atomically by `iptables-restore --noflush`, named after the interface
 #   (wg-vpn0: WG-VPN0-FORWARD, ...):
-#     <IF>-FORWARD     user peers reach only the servers granted to them
+#     <IF>-FORWARD     user peers reach only the servers their groups' teams hold
 #                      (Node#access_rules), and get their replies, grant by
 #                      grant (no blanket "established" rule: a grant taken
 #                      away cuts its open connections too); everything else
@@ -55,6 +55,12 @@ class NodeSync
     end
 
     def interface?(name) = system('ip', 'link', 'show', 'dev', name, out: File::NULL, err: File::NULL)
+
+    # its addresses, as CIDRs (10.100.0.1/16), link-local ones left out
+    def addresses(name)
+      IO.popen([ 'ip', '-o', 'address', 'show', 'dev', name, 'scope', 'global' ], err: File::NULL, &:read)
+        .scan(%r{\binet6?\s+(\S+/\d+)}).flatten
+    end
 
     def forwarding?(family)
       File.read(family == 4 ? '/proc/sys/net/ipv4/ip_forward' : '/proc/sys/net/ipv6/conf/all/forwarding').strip == '1'
@@ -170,7 +176,7 @@ class NodeSync
       bin = family == 4 ? 'iptables' : 'ip6tables'
       [ [ restore_command(family), '--noflush', rules_path(family).to_s ] ] +
         jumps.flat_map { |table, chain, rule| [ [ bin, '-t', table, '-C', chain, *rule ], [ bin, '-t', table, '-I', chain, '1', *rule ] ] }
-    end + interface_commands + [ [ 'wg', 'syncconf', interface, wg_path.to_s ], [ 'wg', 'show', interface, 'dump' ] ]
+    end + interface_commands + [ flush_command, [ 'wg', 'syncconf', interface, wg_path.to_s ], [ 'wg', 'show', interface, 'dump' ] ]
   end
 
   # the app's own chains, named after the interface (WG-VPN0-FORWARD), so
@@ -218,9 +224,20 @@ class NodeSync
 
   def ensure_interface
     commands = interface_commands
-    commands = commands.drop(1) if shell.interface?(interface)
+    if shell.interface?(interface)
+      commands = commands.drop(1)
+      # an address not its own (its subnet changed: ip address replace adds
+      # the new prefix beside the old): all taken off, its own set again
+      shell.run(*flush_command) if (shell.addresses(interface) - own_addresses).any?
+    end
     commands.each { shell.run(*it) }
   end
+
+  def own_addresses
+    [ ("#{node.address_ipv4}/#{node.tunnel_ipv4.prefix}" if node.tunnel_ipv4), ("#{node.address_ipv6}/#{node.tunnel_ipv6.prefix}" if node.tunnel_ipv6) ].compact
+  end
+
+  def flush_command = [ 'ip', 'address', 'flush', 'dev', interface, 'scope', 'global' ]
 
   # the files root reads (the private keys in them: the app's alone)
   def write_files

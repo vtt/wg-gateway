@@ -3,8 +3,8 @@
 # Added and removed in a team's Servers (nested) or a server's Teams.
 #
 # It belongs_to its team, so the team's grants with descendants reach it
-# (a "Team: <name>" group reads its team's links; VPN: Administrators manage
-# every team's).
+# (a group granted read on the team reads its links; VPN: Administrators
+# manage every team's).
 class TeamServer < ApplicationRecord
   scaffold :auditing
   include NodeSyncTrigger
