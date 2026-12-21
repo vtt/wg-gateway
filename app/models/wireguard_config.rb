@@ -71,7 +71,10 @@ class WireguardConfig < ApplicationRecord
       actions: {
         regenerate: { type: :member, permission: 'regenerate', confirm: true, label: 'New keys', icon: 'fa-key',
                       confirm_text: 'Its tunnels stop connecting until they are downloaded again.' },
-        download_all: { type: :member, download: true, permission: 'download_all', label: 'Download all', icon: 'fa-file-archive' }
+        # (asks download_all_ready first: no access, its message; else the
+        # browser downloads it: app/frontend/entrypoints/scaffold.js)
+        download_all: { type: :member, client: 'download_when_ready', permission: 'download_all', label: 'Download all', icon: 'fa-file-archive' },
+        download_all_ready: { type: :member, menu: false, permission: 'download_all' }
       }
     }
   end
@@ -164,7 +167,23 @@ class WireguardConfig < ApplicationRecord
   # (New: not placed yet, it will be theirs; afterwards, a device of theirs)
   def owned_by?(user) = (new_record? && configurable_id.nil?) || (device? && configurable_id == self.class.acting(user).id)
 
+  NO_ACCESS = 'No access yet: an administrator adds you to a group with access'
+
+  # a device whose user reaches no server: its config would route nothing
+  # (an empty AllowedIPs, which WireGuard refuses), so it isn't downloaded
+  def no_access? = device? && Server.accessible_by(configurable).none?
+
   module ScaffoldActions
+    # whether Download all may go ahead: its link, or the reason not
+    def action_download_all_ready
+      if @record.no_access?
+        @json['_message_'] = { label: 'Download all', text: ERB::Util.html_escape(NO_ACCESS), css_class: 'is-warning' }
+      else
+        @json['url'] = @model.vs_member_path('download_all', id: @record.id)
+      end
+      respond(@json, :ok)
+    end
+
     def action_regenerate
       @record.regenerate_keys!
       @status = 'New keys made: download its tunnels again'

@@ -2,7 +2,16 @@
 // server over the ActionCable socket.
 import { mountVueScaffold } from 'vue_scaffold'
 
+// Download and Download all (a tunnel's, a device's): the server asked
+// first (the action's <name>_ready, over the socket): with no access, its
+// message shows (App.vue shows any _message_) and nothing downloads; else
+// the browser fetches the file from the link it gives
+async function downloadWhenReady({ action, http, url, row }) {
+  const { data } = await http({ url: `${url}/${row.id}/${action}_ready` })
+  if (data && data.url) window.location.assign(data.url)
+}
+
 mountVueScaffold({
-  // actions: { name: (context) => { ... } },  // client actions ({ client: 'name' } in a model's actions)
+  actions: { download_when_ready: downloadWhenReady }, // client actions ({ client: 'name' } in a model's actions)
   // setup: (app) => app.component('my-widget', MyWidget),
 })

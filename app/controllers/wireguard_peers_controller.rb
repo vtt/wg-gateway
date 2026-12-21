@@ -7,6 +7,8 @@ class WireguardPeersController < ApplicationController
   include VueScaffold::Controller
 
   def download
+    return render(plain: WireguardConfig::NO_ACCESS, status: :forbidden) if @record.wireguard_config.no_access?
+
     # in the tunnel's audit trail (its operator, IP address and place filled
     # in from the request): who took a copy of the device's private key
     VueScaffold::Audit.generate(event: :security, item_type: @model.name, item_id: @record.id, message: 'wireguard_config_downloaded',

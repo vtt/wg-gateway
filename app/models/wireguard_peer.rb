@@ -49,12 +49,27 @@ class WireguardPeer < ApplicationRecord
       actions: {
         create: false, # (one per node, made with the device or the node)
         delete: false, # (with its device)
-        download: { type: :member, download: true, permission: 'download', label: 'Download', icon: 'fa-download' }
+        # (asks download_ready first: no access, its message; else the
+        # browser downloads it: app/frontend/entrypoints/scaffold.js)
+        download: { type: :member, client: 'download_when_ready', permission: 'download', label: 'Download', icon: 'fa-download' },
+        download_ready: { type: :member, menu: false, permission: 'download' }
       }
     }
   end
 
   def self.vs_download_actions = %w[download] # (a link the browser opens: the .conf file)
+
+  module ScaffoldActions
+    # whether Download may go ahead: its link, or the reason not
+    def action_download_ready
+      if @record.wireguard_config.no_access?
+        @json['_message_'] = { label: 'Download', text: ERB::Util.html_escape(WireguardConfig::NO_ACCESS), css_class: 'is-warning' }
+      else
+        @json['url'] = @model.vs_member_path('download', id: @record.id)
+      end
+      respond(@json, :ok)
+    end
+  end
 
   # the download's rule (the menu, and the request: WireguardPeersController)
   def self.download_authorized_for?(user, record = nil, options = {})

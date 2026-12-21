@@ -152,6 +152,37 @@ class DevicesTest < ScaffoldTestCase
     assert_audits_list_shows(audit, 'WireGuard configs downloaded (zip)')
   end
 
+  test 'Download asks first: the link when the user has access; with none, the message, and the link refuses too' do
+    sign_in(@alice, PASSWORD)
+    tunnel = @laptop.wireguard_peers.find_by!(node: @hub1)
+    ready = scaffold(:get, WireguardPeer.vs_member_path('download_ready', id: tunnel.id))
+    assert_equal 200, ready.status
+    assert_equal WireguardPeer.vs_member_path('download', id: tunnel.id), ready.body['url']
+    assert_nil ready.body['_message_']
+    all = scaffold(:get, WireguardConfig.vs_member_path('download_all_ready', id: @laptop.id))
+    assert_equal WireguardConfig.vs_member_path('download_all', id: @laptop.id), all.body['url']
+
+    # bob: in no group, so no access
+    sign_in(@bob, PASSWORD)
+    phone = @phone.wireguard_peers.find_by!(node: @hub1)
+    assert_equal 'AllowedIPs = ', phone.to_conf[/AllowedIPs = .*/], 'what WireGuard would refuse'
+    [ WireguardPeer.vs_member_path('download_ready', id: phone.id), WireguardConfig.vs_member_path('download_all_ready', id: @phone.id) ].each do |path|
+      refused = scaffold(:get, path)
+      assert_equal 200, refused.status, 'not a failure: the message shows'
+      assert_nil refused.body['url']
+      assert_equal WireguardConfig::NO_ACCESS, refused.body.dig('_message_', 'text')
+    end
+    [ WireguardPeer.vs_member_path('download', id: phone.id), WireguardConfig.vs_member_path('download_all', id: @phone.id) ].each do |path|
+      get path, headers: { 'Accept' => 'text/html' }
+      assert_response :forbidden
+      assert_equal WireguardConfig::NO_ACCESS, response.body
+    end
+    assert_empty VueScaffold::Audit.where(event: 'security', message: %w[wireguard_config_downloaded wireguard_configs_downloaded]), 'nothing taken'
+
+    # someone else's tunnel: still not theirs to ask about
+    assert_includes [ 403, 404 ], scaffold(:get, WireguardPeer.vs_member_path('download_ready', id: tunnel.id)).status
+  end
+
   test 'nobody else downloads all of it, admins neither; nor a disabled device\'s' do
     path = WireguardConfig.vs_member_path('download_all', id: @laptop.id)
     sign_in(@bob, PASSWORD)
