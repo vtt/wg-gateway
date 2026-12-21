@@ -54,10 +54,10 @@ Rails.application.config.to_prepare do
     config.dashboard do |d|
       signed_in = ->(user) { user.is_a?(VueScaffold::User) }
 
-      d.table('My access', id: 'my_access', order: 10, if: signed_in, columns: %w[Server Team Addresses],
+      d.table('My access', id: 'my_access', order: 10, if: signed_in, columns: %w[Server Teams Addresses],
               empty: 'No access yet: an administrator adds your access routes') do |user|
-        Server.accessible_by(WireguardConfig.acting(user)).includes(:team).order(:name)
-              .map { [ it.name, it.team&.name, [ it.ipv4, it.ipv6 ].compact.map(&:to_s).join(', ') ] }
+        Server.accessible_by(WireguardConfig.acting(user)).includes(:teams).order(:name)
+              .map { [ it.name, it.teams.map(&:name).sort.join(', '), [ it.ipv4, it.ipv6 ].compact.map(&:to_s).join(', ') ] }
       end
 
       d.table('My tunnels', id: 'my_tunnels', order: 20, refresh: 60, if: signed_in,

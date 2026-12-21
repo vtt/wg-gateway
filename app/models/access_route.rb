@@ -35,6 +35,20 @@ class AccessRoute < ApplicationRecord
 
   def to_label = "#{grantee&.to_label} → #{target&.to_label}"
 
+  # the grants, plus reading the routes of the servers the user reads through
+  # a team (Server.authorized_query: the gem passes grants down belongs_to
+  # only, and a server belongs to no team)
+  def self.authorized_query(user, permission = 'read', options = {})
+    query = super
+    return query unless permission.to_s == 'read' && WireguardConfig.signed_in?(user) && !WireguardConfig.acting(user).admin?
+
+    links = TeamServer.authorized_query(user, permission)
+    return query if VueScaffold.denied_query?(links)
+
+    theirs = unscoped.where(target_type: 'Server', target_id: links.select(:server_id))
+    VueScaffold.denied_query?(query) ? theirs : query.or(theirs)
+  end
+
   def self.vs_config
     {
       label: 'Access routes',

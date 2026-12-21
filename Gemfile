@@ -42,3 +42,6 @@ group :development do
   gem 'capistrano3-puma',   require: false
   gem 'sshkit-interactive', require: false
 end
+
+# reads a Pritunl mongodump (bin/rails vpn:import:pritunl)
+gem 'bson', '~> 5.2', require: false

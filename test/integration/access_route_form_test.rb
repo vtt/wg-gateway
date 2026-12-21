@@ -12,7 +12,7 @@ class AccessRouteFormTest < ScaffoldTestCase
   setup do
     @admin = VueScaffold::User.create!(login: 'root', name: 'Root', email: 'root@example.invalid', password: PASSWORD, admin: true)
     @web = Team.create!(name: 'web')
-    @app1 = Server.create!(name: 'app1', team: @web, ipv4: '203.0.113.11')
+    @app1 = Server.create!(name: 'app1', teams: [ @web ], ipv4: '203.0.113.11')
     sign_in(@admin, PASSWORD)
   end
 

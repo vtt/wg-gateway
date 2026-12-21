@@ -13,4 +13,13 @@ namespace :vpn do
     puts '# Made from the node\'s subnets, MTU and the app\'s paths: run again after changing them.'
     commands.each { puts "#{user} ALL=(root) NOPASSWD: #{it}" }
   end
+
+  namespace :import do
+    desc 'Import a Pritunl mongodump (PritunlImport): DUMP=its folder of .bson files (tmp/pritunl by default); a dry run unless APPLY=1'
+    task pritunl: :environment do
+      PritunlImport.new(ENV.fetch('DUMP', 'tmp/pritunl'), apply: ENV['APPLY'] == '1').run
+    rescue PritunlImport::DumpMissing => e
+      abort e.message
+    end
+  end
 end

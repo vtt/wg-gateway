@@ -8,7 +8,7 @@ class HomeTest < ScaffoldTestCase
   setup do
     @hub1 = Node.create!(name: 'hub1', endpoint: 'hub1.example.org', tunnel_ipv4: '10.10.0.0/24', ipv4: '198.51.100.1')
     @team = Team.create!(name: 'portal')
-    @web = Server.create!(name: 'web', team: @team, ipv4: '203.0.113.5')
+    @web = Server.create!(name: 'web', teams: [ @team ], ipv4: '203.0.113.5')
     @john = VueScaffold::User.create!(login: 'john', name: 'John', email: 'john@example.invalid', password: PASSWORD)
     @admin = VueScaffold::User.create!(login: 'root', name: 'Root', email: 'root@example.invalid', password: PASSWORD, admin: true)
     AccessRoute.create!(target: @team, grantee: @john)

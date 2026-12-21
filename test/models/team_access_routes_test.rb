@@ -10,15 +10,15 @@ class TeamAccessRoutesTest < ActiveSupport::TestCase
     @alice = VueScaffold::User.create!(login: 'alice', name: 'Alice', email: 'alice@example.invalid', password: 'Secret-pass-123')
     @bob = VueScaffold::User.create!(login: 'bob', name: 'Bob', email: 'bob@example.invalid', password: 'Secret-pass-123')
     @web = Team.create!(name: 'web')
-    @app1 = Server.create!(name: 'app1', team: @web, ipv4: '203.0.113.11')
-    @app2 = Server.create!(name: 'app2', team: @web, ipv4: '203.0.113.12')
+    @app1 = Server.create!(name: 'app1', teams: [ @web ], ipv4: '203.0.113.11')
+    @app2 = Server.create!(name: 'app2', teams: [ @web ], ipv4: '203.0.113.12')
     @db = Server.create!(name: 'db', ipv4: '203.0.113.20') # on its own
     AccessRoute.create!(target: @web, grantee: @alice)
   end
 
   test 'a team grant reaches every server in the team, and those added later' do
     assert_equal %w[app1 app2], @alice.accessible_servers.order(:name).pluck(:name)
-    Server.create!(name: 'app3', team: @web, ipv4: '203.0.113.13')
+    Server.create!(name: 'app3', teams: [ @web ], ipv4: '203.0.113.13')
     assert_equal %w[app1 app2 app3], @alice.accessible_servers.order(:name).pluck(:name)
     assert_empty @bob.accessible_servers
   end
@@ -33,20 +33,34 @@ class TeamAccessRoutesTest < ActiveSupport::TestCase
     assert_equal %w[app1 app2], @bob.accessible_servers.order(:name).pluck(:name)
   end
 
-  test 'a disabled team reaches none of its servers, nor does a disabled server' do
-    AccessRoute.create!(target: @app1, grantee: @bob) # (its own grant too)
+  test 'a disabled team\'s routes reach nothing; a server\'s own routes and other teams\' still do; a disabled server nothing' do
+    AccessRoute.create!(target: @app1, grantee: @bob) # (its own route)
+    ops = Team.create!(name: 'ops', servers: [ @app2 ])
+    AccessRoute.create!(target: ops, grantee: @alice)
     @web.update!(enabled: false)
-    assert_empty @alice.accessible_servers
-    assert_empty @bob.accessible_servers, 'a server\'s own grant doesn\'t outlive its team being disabled'
+    assert_equal %w[app2], @alice.accessible_servers.pluck(:name), 'app2 through ops'
+    assert_equal %w[app1], @bob.accessible_servers.pluck(:name), 'its own route: whatever its teams'
 
     @web.update!(enabled: true)
     @app2.update!(enabled: false)
     assert_equal %w[app1], @alice.accessible_servers.pluck(:name)
   end
 
-  test 'a server moved out of the team leaves the team\'s grant' do
-    @app2.update!(team: nil)
+  test 'a server in several teams: each team\'s route reaches it, once' do
+    ops = Team.create!(name: 'ops')
+    ops.servers << @app1
+    assert_equal [ @web, ops ].map(&:name).sort, @app1.reload.teams.pluck(:name).sort
+    AccessRoute.create!(target: ops, grantee: @bob)
+    assert_equal %w[app1], @bob.accessible_servers.pluck(:name)
+    assert_equal %w[app1 app2], @alice.accessible_servers.order(:name).pluck(:name)
+
+    assert_not TeamServer.new(team: ops, server: @app1).valid?, 'in a team once'
+  end
+
+  test 'a server taken out of the team leaves the team\'s grant' do
+    @web.team_servers.find_by!(server: @app2).destroy!
     assert_equal %w[app1], @alice.accessible_servers.pluck(:name)
+    assert Server.exists?(@app2.id)
   end
 
   test 'a grant is to a team or a server, of a user or a group, once a pair' do
@@ -71,13 +85,16 @@ class TeamAccessRoutesTest < ActiveSupport::TestCase
     end
   end
 
-  test 'a team with servers isn\'t deleted; an empty one is, with its grants' do
-    assert_not @web.destroy
-    assert Team.exists?(@web.id)
-
-    @web.servers.update_all(team_id: nil)
-    assert @web.reload.destroy
+  test 'a team deleted takes its links and routes; its servers stay' do
+    @web.destroy!
+    assert_empty TeamServer.where(team_id: @web.id)
     assert_empty AccessRoute.where(target: @web)
+    assert_equal 2, Server.where(id: [ @app1.id, @app2.id ]).count
+  end
+
+  test 'a server deleted leaves its teams' do
+    @app1.destroy!
+    assert_equal %w[app2], @web.reload.servers.pluck(:name)
   end
 
   test 'the node lets the device through to each of the team\'s servers, both ways' do

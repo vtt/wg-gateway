@@ -1,27 +1,29 @@
 # Servers grouped (a team's, a site's), so access is granted once for all of
 # them: a grant to a team reaches every server in it, those added later too.
-# Disabled, none of its servers is reached, whatever their own grants.
+# A server may be in several teams (team_servers). Disabled, its routes reach
+# nothing; its servers' own routes, and other teams', still do.
 #
 # Each team has its own group, "Team: <name>", made with it (after_create:
 # the system's write, not checked against whoever created the team), renamed
 # with it and deleted with it. The group holds one permission: read on the
-# team, itself and below it (its servers, and the access routes of the team
-# and its servers, all belong_to it). Its members are added on the Groups
-# screen.
+# team, itself and below it (its server links and its access routes, which
+# belong_to it; its servers and their routes: Server and AccessRoute add
+# them). Its members are added on the Groups screen.
 #
 # The team groups sit under "VPN: Administrators" (seeded, made when first
 # needed too), which holds every permission on every team and what's below
-# it: its members manage the teams, their servers and access routes, and its
-# group admins the team groups' members (delegation: each team group's read
-# is within what it holds).
+# it, and on every server and what's below it: its members manage the teams,
+# the servers, the links and the access routes, and its group admins the team
+# groups' members (delegation: each team group's read is within what it
+# holds).
 class Team < ApplicationRecord
   scaffold :auditing
   include NodeSyncTrigger
   include AddsAccessRoutes
 
-  # (its servers stay: moved to another team or deleted first, so a team's
-  # delete never takes 30 servers' grouping with it by accident)
-  has_many :servers, inverse_of: :team, dependent: :restrict_with_error
+  # (deleted, its servers stay, in their other teams or none)
+  has_many :team_servers, inverse_of: :team, dependent: :destroy
+  has_many :servers, through: :team_servers
   has_many :access_routes, as: :target, inverse_of: :target, dependent: :destroy
   belongs_to :group, class_name: 'VueScaffold::Group', optional: true
 
@@ -36,20 +38,24 @@ class Team < ApplicationRecord
 
   GROUP_PREFIX = 'Team: '
   ADMINISTRATORS = 'VPN: Administrators'
+  # (servers too: a server is in a team by a link, not below it; and one in
+  # no team is theirs as well)
+  ADMINISTERED = %w[Team Server].freeze
   # every permission a model's records take (the site-wide ones aren't)
   ADMINISTRATOR_PERMISSIONS = (VueScaffold::Permission::NAMES - VueScaffold::Permission::SITE_WIDE).freeze
 
-  # "VPN: Administrators", with every permission on every team and below it
+  # "VPN: Administrators", with every permission on every team and every
+  # server, and below them
   # (made once; a permission missing, added again)
   def self.administrators_group!
     group = VueScaffold::Group.find_or_create_by!(name: ADMINISTRATORS) do |made|
       made.description = 'Manage every team, its servers and their access routes; the team groups are below it'
     end
-    ADMINISTRATOR_PERMISSIONS.each do |permission|
-      group.permissions.find_or_create_by!(name: permission, item_type: name, item_id: nil) do |made|
+    ADMINISTERED.product(ADMINISTRATOR_PERMISSIONS).each do |model, permission|
+      group.permissions.find_or_create_by!(name: permission, item_type: model, item_id: nil) do |made|
         made.permissible_self = true
         made.permissible_descendants = true
-        made.description = 'Seeded: every team and what is below it'
+        made.description = "Seeded: every #{model.downcase} and what is below it"
       end
     end
     group
@@ -75,9 +81,10 @@ class Team < ApplicationRecord
   def self.vs_config
     {
       menu: { name: 'vpn.teams', parent: 'vpn', label: 'Teams', icon: 'fa-sitemap', order: 5 },
-      list: { columns: %i[name enabled description group servers access_routes] },
+      list: { columns: %i[name enabled description group team_servers access_routes] },
       create: { columns: %i[name description enabled] },
       columns: {
+        team_servers: { label: 'Servers', description: 'Its servers: a route to the team reaches each' },
         access_routes: { label: 'Access routes' },
         group: { label: 'Group', description: 'Made with the team: its members read the team and its servers' }
       },

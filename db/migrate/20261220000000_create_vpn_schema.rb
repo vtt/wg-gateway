@@ -3,6 +3,8 @@
 #   teams              servers grouped (a team's, a site's): access is granted
 #                      to a whole team (every server in it, those added later
 #                      too) or to one server
+#   team_servers       which servers are in which teams: a server may be in
+#                      several teams, or none
 #   servers            the resources users reach. Every exit node's public
 #                      address is allowed in their firewalls, so any node
 #                      reaches a server at its own ipv4 / ipv6; a server
@@ -62,9 +64,6 @@ class CreateVPNSchema < ActiveRecord::Migration[8.1]
     add_foreign_key :teams, "#{platform_schema}.groups", column: :group_id, on_delete: :nullify
 
     create_table :servers, id: :uuid, default: -> { uuidv7 } do |t|
-      # its team (none: a server on its own). A team's delete is refused while
-      # it has servers (Team); one deleted elsewhere (replication) leaves them on their own
-      t.references :team, type: :uuid, index: true, foreign_key: { on_delete: :nullify }
       t.string :name, null: false
       t.string :description
       t.boolean :enabled, null: false, default: true
@@ -83,6 +82,19 @@ class CreateVPNSchema < ActiveRecord::Migration[8.1]
     add_index :servers, :updated_at
     add_index :servers, :ipv4
     add_index :servers, :ipv6
+
+    # a server in a team: a server may be in several teams (or none), and a
+    # team route reaches every server in it
+    create_table :team_servers, id: :uuid, default: -> { uuidv7 } do |t|
+      t.references :team, type: :uuid, null: false, index: false, foreign_key: { on_delete: :cascade }
+      t.references :server, type: :uuid, null: false, index: true, foreign_key: { on_delete: :cascade }
+      t.integer :lock_version, null: false, default: 0
+      t.jsonb :__vs_data__, null: false, default: {} # who created / updated it (VueScaffold::Auditable)
+      t.timestamps null: false
+    end
+    add_index :team_servers, %i[team_id server_id], unique: true # (once a pair; a team's servers)
+    add_index :team_servers, :created_at
+    add_index :team_servers, :updated_at
 
     create_table :nodes, id: :uuid, default: -> { uuidv7 } do |t|
       t.string :name, null: false

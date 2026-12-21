@@ -7,9 +7,9 @@ class TeamGroupTest < ScaffoldTestCase
 
   setup do
     @web = Team.create!(name: 'web')
-    @app1 = Server.create!(name: 'app1', team: @web, ipv4: '203.0.113.11')
+    @app1 = Server.create!(name: 'app1', teams: [ @web ], ipv4: '203.0.113.11')
     @db = Team.create!(name: 'db')
-    @pg1 = Server.create!(name: 'pg1', team: @db, ipv4: '203.0.113.21')
+    @pg1 = Server.create!(name: 'pg1', teams: [ @db ], ipv4: '203.0.113.21')
     @lone = Server.create!(name: 'lone', ipv4: '203.0.113.30')
     @alice = VueScaffold::User.create!(login: 'alice', name: 'Alice', email: 'alice@example.invalid', password: PASSWORD)
   end
@@ -41,13 +41,19 @@ class TeamGroupTest < ScaffoldTestCase
   test 'team groups sit under VPN: Administrators, whose members manage every team and its servers' do
     admins = VueScaffold::Group.find_by!(name: 'VPN: Administrators')
     assert_equal [ admins.id ] * 2, [ @web.group.parent_id, @db.group.parent_id ]
-    assert_equal Team::ADMINISTRATOR_PERMISSIONS.sort, admins.permissions.where(item_type: 'Team', item_id: nil, permissible_self: true, permissible_descendants: true).pluck(:name).sort
+    %w[Team Server].each do |model|
+      assert_equal Team::ADMINISTRATOR_PERMISSIONS.sort, admins.permissions.where(item_type: model, item_id: nil, permissible_self: true, permissible_descendants: true).pluck(:name).sort
+    end
 
     VueScaffold::Membership.create!(group: admins, user: @alice)
     sign_in(@alice, PASSWORD)
     assert_equal %w[db web], labels(scaffold(:get, '/en/admin/teams')).sort
-    assert_equal %w[app1 pg1], labels(scaffold(:get, '/en/admin/servers')).sort, 'a server in no team isn\'t below a team'
-    assert_equal 201, scaffold(:post, '/en/admin/servers', { name: 'app2', team_id: @web.id, ipv4: '203.0.113.12' }).status
+    assert_equal %w[app1 lone pg1], labels(scaffold(:get, '/en/admin/servers')).sort, 'every server, one in no team too'
+    assert_equal 201, scaffold(:post, '/en/admin/servers', { name: 'app2', ipv4: '203.0.113.12' }).status
+    app2 = Server.find_by!(name: 'app2')
+    link = scaffold(:post, '/en/admin/team_servers', { team_id: @web.id, server_id: app2.id })
+    assert_equal 201, link.status, link.body.except('_navbar_', '_i18n_').inspect[0, 400]
+    assert_equal %w[app1 app2], @web.servers.order(:name).pluck(:name)
     assert_equal 201, scaffold(:post, Team.vs_member_path('add_access_route', id: @web.id), { grantee_type: 'VueScaffold::User', grantee_id: @alice.id, enabled: true }).status
     assert_equal 201, scaffold(:post, '/en/admin/teams', { name: 'cache' }).status
     assert_equal admins.id, Team.find_by!(name: 'cache').group.parent_id
@@ -65,7 +71,7 @@ class TeamGroupTest < ScaffoldTestCase
     2.times { load Rails.root.join('db/seeds.rb') }
     assert_equal 'Team: web', @web.reload.group.name
     assert_equal 1, VueScaffold::Group.where(name: 'VPN: Administrators').count
-    assert_equal Team::ADMINISTRATOR_PERMISSIONS.size, VueScaffold::Group.find_by!(name: 'VPN: Administrators').permissions.count
+    assert_equal Team::ADMINISTRATOR_PERMISSIONS.size * Team::ADMINISTERED.size, VueScaffold::Group.find_by!(name: 'VPN: Administrators').permissions.count
   end
 
   test 'renamed with the team, deleted with it' do
@@ -73,7 +79,6 @@ class TeamGroupTest < ScaffoldTestCase
     assert_equal 'Team: frontend', @web.group.reload.name
 
     group = @db.group
-    @db.servers.update_all(team_id: nil)
     @db.reload.destroy!
     assert_not VueScaffold::Group.exists?(group.id)
     assert_empty VueScaffold::Permission.where(item_type: 'Team', item_id: @db.id)

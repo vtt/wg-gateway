@@ -2,27 +2,44 @@
 # allowed in its firewall, so a node reaches it at its own ipv4 / ipv6; one
 # behind NAT runs WireGuard as a peer of every node instead (its
 # wireguard_config), and is reached at its tunnel addresses on each, and the
-# networks behind it (its allowed_ips). It may belong to a team: access
-# granted to the team reaches it too, while the team is enabled.
+# networks behind it (its allowed_ips). It may be in teams (team_servers),
+# several or none: a route to a team reaches it too, while that team is
+# enabled. Its own routes don't depend on its teams.
+#
+# Read by the groups that may read one of its teams' links ("Team: <name>":
+# the gem passes grants down belongs_to, and a server belongs to no team), as
+# well as by its own grants (VPN: Administrators: every server).
 class Server < ApplicationRecord
   scaffold :auditing
   include NodeSyncTrigger
   include AddsAccessRoutes
 
-  belongs_to :team, optional: true, inverse_of: :servers
+  has_many :team_servers, inverse_of: :server, dependent: :destroy
+  has_many :teams, through: :team_servers
   has_one :wireguard_config, as: :configurable, dependent: :destroy # behind NAT only
   has_many :access_routes, as: :target, inverse_of: :target, dependent: :destroy
 
   scope :enabled, -> { where(enabled: true) }
-  # in an enabled team, or in none
-  scope :team_enabled, -> { left_joins(:team).where(team_id: nil).or(left_joins(:team).where(teams: { enabled: true })) }
   # the servers a user may reach now: granted to them or to one of their
-  # groups, one by one or by their team
+  # groups, one by one, or by an enabled team they're in
   scope :accessible_by, lambda { |user|
     grants = AccessRoute.active.granted_to(user)
-    enabled.team_enabled.where(id: grants.where(target_type: 'Server').select(:target_id))
-           .or(enabled.team_enabled.where(team_id: grants.where(target_type: 'Team').select(:target_id)))
+    by_team = TeamServer.joins(:team).merge(Team.enabled).where(team_id: grants.where(target_type: 'Team').select(:target_id))
+    enabled.where(id: grants.where(target_type: 'Server').select(:target_id)).or(enabled.where(id: by_team.select(:server_id)))
   }
+
+  # the grants, plus the servers of the team links the user may read (the
+  # same permission): a team's group reads its servers
+  def self.authorized_query(user, permission = 'read', options = {})
+    query = super
+    return query unless permission.to_s == 'read' && WireguardConfig.signed_in?(user) && !WireguardConfig.acting(user).admin?
+
+    links = TeamServer.authorized_query(user, permission)
+    return query if VueScaffold.denied_query?(links)
+
+    theirs = unscoped.where(id: links.select(:server_id))
+    VueScaffold.denied_query?(query) ? theirs : query.or(theirs)
+  end
 
   validates :name, presence: true, uniqueness: true
   validate :address_families
@@ -35,9 +52,10 @@ class Server < ApplicationRecord
         { name: 'vpn', label: 'VPN', icon: 'fa-network-wired', order: 100 }, # (site admins, and the groups granted these models)
         { name: 'vpn.servers', parent: 'vpn', label: 'Servers', icon: 'fa-server', order: 10 }
       ],
-      list: { columns: %i[name team enabled ipv4 ipv6 description access_routes wireguard_config] },
-      create: { columns: %i[name team description enabled ipv4 ipv6] },
+      list: { columns: %i[name team_servers enabled ipv4 ipv6 description access_routes wireguard_config] },
+      create: { columns: %i[name description enabled ipv4 ipv6] },
       columns: {
+        team_servers: { label: 'Teams', description: 'The teams it is in: their routes reach it' },
         access_routes: { label: 'Access routes' },
         wireguard_config: { label: 'Tunnel (behind NAT)' }
       },
