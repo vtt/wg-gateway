@@ -11,14 +11,17 @@
 #   peers. A peer disabled, expired, or whose user or server is disabled is
 #   left out, so syncconf removes it;
 # - iptables (and ip6tables), in chains of its own, replaced whole and
-#   atomically by `iptables-restore --noflush`:
-#     VPN-FORWARD      user peers reach only the servers granted to them
-#                      (Node#access_rules); everything else to or from the
-#                      interface is dropped, but replies
-#     VPN-INPUT        the node itself: ping, and DNS when its own address
+#   atomically by `iptables-restore --noflush`, named after the interface
+#   (wg-vpn0: WG-VPN0-FORWARD, ...):
+#     <IF>-FORWARD     user peers reach only the servers granted to them
+#                      (Node#access_rules), and get their replies, grant by
+#                      grant (no blanket "established" rule: a grant taken
+#                      away cuts its open connections too); everything else
+#                      to or from the interface is dropped
+#     <IF>-INPUT       the node itself: ping, and DNS when its own address
 #                      is in its dns list; nothing else (the replication
 #                      mesh, PostgreSQL) from the tunnels
-#     VPN-POSTROUTING  the tunnels' traffic leaves from the node's public
+#     <IF>-POSTROUTING the tunnels' traffic leaves from the node's public
 #                      address, the one the servers allow (MASQUERADE)
 #   with one jump into each from FORWARD, INPUT and POSTROUTING, added once.
 #   The rules are applied before the peers, so a new peer is never let
@@ -33,9 +36,6 @@
 # #privileged_commands lists them: `bin/rails vpn:sudoers` writes the sudo
 # rules for this node from it (sudo-rs refuses wildcards).
 class NodeSync
-  FORWARD_CHAIN = 'VPN-FORWARD'
-  INPUT_CHAIN = 'VPN-INPUT'
-  NAT_CHAIN = 'VPN-POSTROUTING'
   DEFAULT_MTU = 1420
   FULL_APPLY_EVERY = 1.hour
   STATS_EVERY = 5.minutes
@@ -136,23 +136,31 @@ class NodeSync
     subnet = ApplicationRecord.cidr(family == 4 ? node.tunnel_ipv4 : node.tunnel_ipv6)
     icmp = family == 4 ? '-p icmp --icmp-type echo-request' : '-p ipv6-icmp --icmpv6-type echo-request'
     established = '-m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT'
-    lines = [ '*filter', ":#{INPUT_CHAIN} - [0:0]", ":#{FORWARD_CHAIN} - [0:0]",
-              "-A #{INPUT_CHAIN} #{established}", "-A #{INPUT_CHAIN} -d #{own} #{icmp} -j ACCEPT" ]
+    lines = [ '*filter', ":#{input_chain} - [0:0]", ":#{forward_chain} - [0:0]",
+              "-A #{input_chain} #{established}", "-A #{input_chain} -d #{own} #{icmp} -j ACCEPT" ]
     if node.dns.any? { it.to_s == own.split('/').first }
-      lines.push("-A #{INPUT_CHAIN} -d #{own} -p udp --dport 53 -j ACCEPT", "-A #{INPUT_CHAIN} -d #{own} -p tcp --dport 53 -j ACCEPT")
+      lines.push("-A #{input_chain} -d #{own} -p udp --dport 53 -j ACCEPT", "-A #{input_chain} -d #{own} -p tcp --dport 53 -j ACCEPT")
     end
-    lines.push("-A #{INPUT_CHAIN} -j DROP", "-A #{FORWARD_CHAIN} #{established}")
+    # no blanket "established" rule here: each grant lets its own connections
+    # through, both ways, so a grant taken away cuts the ones still open at
+    # the next sync (their next packet is dropped), not only new ones. ICMP
+    # errors about a connection (RELATED: from a router on the way, e.g. a
+    # path MTU's) carry no data and come back to any peer.
+    error = family == 4 ? '-p icmp' : '-p ipv6-icmp'
+    lines.push("-A #{input_chain} -j DROP", "-A #{forward_chain} -o #{interface} #{error} -m conntrack --ctstate RELATED -j ACCEPT")
     access_rules.each do |peer, destinations|
       source = family == 4 ? peer.ipv4 : peer.ipv6
       next unless source
 
-      comment = peer.wireguard_config.to_label.gsub(/[^\w .:@-]/, '_')[0, 200]
+      source = ApplicationRecord.cidr(source)
+      comment = "-m comment --comment \"#{peer.wireguard_config.to_label.gsub(/[^\w .:@-]/, '_')[0, 200]}\""
       destinations.select { family == 4 ? !it.include?(':') : it.include?(':') }.each do |destination|
-        lines << "-A #{FORWARD_CHAIN} -i #{interface} -s #{ApplicationRecord.cidr(source)} -d #{destination} -m comment --comment \"#{comment}\" -j ACCEPT"
+        lines << "-A #{forward_chain} -i #{interface} -s #{source} -d #{destination} #{comment} -j ACCEPT" # the peer's way: it starts them
+        lines << "-A #{forward_chain} -o #{interface} -s #{destination} -d #{source} -m conntrack --ctstate ESTABLISHED,RELATED #{comment} -j ACCEPT" # the replies
       end
     end
-    lines.push("-A #{FORWARD_CHAIN} -j DROP", 'COMMIT', '*nat', ":#{NAT_CHAIN} - [0:0]",
-               "-A #{NAT_CHAIN} -s #{subnet} ! -o #{interface} -j MASQUERADE", 'COMMIT')
+    lines.push("-A #{forward_chain} -j DROP", 'COMMIT', '*nat', ":#{nat_chain} - [0:0]",
+               "-A #{nat_chain} -s #{subnet} ! -o #{interface} -j MASQUERADE", 'COMMIT')
     "#{lines.join("\n")}\n"
   end
 
@@ -164,6 +172,13 @@ class NodeSync
         jumps.flat_map { |table, chain, rule| [ [ bin, '-t', table, '-C', chain, *rule ], [ bin, '-t', table, '-I', chain, '1', *rule ] ] }
     end + interface_commands + [ [ 'wg', 'syncconf', interface, wg_path.to_s ], [ 'wg', 'show', interface, 'dump' ] ]
   end
+
+  # the app's own chains, named after the interface (WG-VPN0-FORWARD), so
+  # nodes of other interfaces on one machine keep theirs (15 + 12 characters:
+  # within iptables' 28)
+  def input_chain = "#{interface.upcase}-INPUT"
+  def forward_chain = "#{interface.upcase}-FORWARD"
+  def nat_chain = "#{interface.upcase}-POSTROUTING"
 
   def families = [ (4 if node.tunnel_ipv4), (6 if node.tunnel_ipv6) ].compact
 
@@ -177,10 +192,10 @@ class NodeSync
   def restore_command(family) = family == 4 ? 'iptables-restore' : 'ip6tables-restore'
 
   def jumps
-    [ [ 'filter', 'INPUT', [ '-i', interface, '-j', INPUT_CHAIN ] ],
-      [ 'filter', 'FORWARD', [ '-i', interface, '-j', FORWARD_CHAIN ] ],
-      [ 'filter', 'FORWARD', [ '-o', interface, '-j', FORWARD_CHAIN ] ],
-      [ 'nat', 'POSTROUTING', [ '-j', NAT_CHAIN ] ] ]
+    [ [ 'filter', 'INPUT', [ '-i', interface, '-j', input_chain ] ],
+      [ 'filter', 'FORWARD', [ '-i', interface, '-j', forward_chain ] ],
+      [ 'filter', 'FORWARD', [ '-o', interface, '-j', forward_chain ] ],
+      [ 'nat', 'POSTROUTING', [ '-j', nat_chain ] ] ]
   end
 
   def ensure_jumps

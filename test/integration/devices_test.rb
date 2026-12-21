@@ -12,17 +12,21 @@ class DevicesTest < ScaffoldTestCase
     @bob = user('bob')
     @admin = user('root', admin: true)
     @web = Server.create!(name: 'web', ipv4: '203.0.113.5')
-    ServerAccess.create!(server: @web, user: @alice)
+    AccessRoute.create!(target: @web, grantee: @alice)
     @laptop = @alice.wireguard_configs.create!(name: 'laptop')
     @phone = @bob.wireguard_configs.create!(name: 'phone')
   end
 
-  test 'a user lists their own devices only; an admin every config' do
+  test 'a user lists their own devices only; an admin everyone\'s, and no node\'s or server\'s key pair' do
     sign_in(@alice, PASSWORD)
     assert_equal [ 'laptop' ], names(scaffold(:get, DEVICES))
 
+    @web.create_wireguard_config! # (behind NAT)
     sign_in(@admin, PASSWORD)
-    assert_equal 4, scaffold(:get, DEVICES).body.dig('_scaffold_', 'pagination', 'total') # (two devices, two nodes' own)
+    assert_equal %w[laptop phone], names(scaffold(:get, DEVICES)).sort
+
+    # a server's config: opened from its Server row (its own record, not a list)
+    assert_equal 200, scaffold(:get, "#{DEVICES}/#{@web.wireguard_config.id}").status
   end
 
   test 'a user adds a device by its name: theirs, with a tunnel per node' do
@@ -31,6 +35,22 @@ class DevicesTest < ScaffoldTestCase
     assert_equal 201, result.status, result.body.inspect
     tablet = @alice.wireguard_configs.find_by!(name: 'tablet')
     assert_equal [ @hub1, @hub2 ].sort_by(&:id), tablet.nodes.sort_by(&:id)
+  end
+
+  test 'the New and Edit forms show a user their columns, an admin every one' do
+    sign_in(@alice, PASSWORD)
+    assert_equal %w[name persistent_keepalive], form_columns(scaffold(:get, "#{DEVICES}/new"))
+    assert_equal %w[name persistent_keepalive], form_columns(scaffold(:get, "#{DEVICES}/#{@laptop.id}/edit"))
+
+    sign_in(@admin, PASSWORD)
+    assert_includes form_columns(scaffold(:get, "#{DEVICES}/new")), 'enabled'
+    # a server's networks behind it: on a server's config alone
+    assert_not_includes form_columns(scaffold(:get, "#{DEVICES}/new")), 'allowed_ips'
+    assert_not_includes form_columns(scaffold(:get, "#{DEVICES}/#{@laptop.id}/edit")), 'allowed_ips'
+    nesting = { _nesting_: { parent: 'Server', parent_id: @web.id, association: 'wireguard_config' }.to_json }
+    assert_includes form_columns(scaffold(:get, "#{DEVICES}/new", nesting)), 'allowed_ips'
+    server_config = @web.create_wireguard_config!
+    assert_includes form_columns(scaffold(:get, "#{DEVICES}/#{server_config.id}/edit")), 'allowed_ips'
   end
 
   test 'a user can\'t set what admins set, nor touch another\'s device' do
@@ -85,7 +105,8 @@ class DevicesTest < ScaffoldTestCase
     audit = VueScaffold::Audit.where(item_type: 'WireguardPeer', item_id: tunnel.id, event: 'security').sole
     assert_equal 'wireguard_config_downloaded', audit.message
     assert_equal 'alice', audit.operator
-    assert_equal "Alice downloaded the WireGuard config of #{tunnel.to_label}", I18n.t("audit.messages.#{audit.message}", **audit.meta.symbolize_keys)
+    assert_equal({ 'tunnel' => tunnel.to_label }, audit.meta)
+    assert_audits_list_shows(audit, 'WireGuard config downloaded')
   end
 
   test 'nobody else downloads it, admins neither; nor a disabled device\'s' do
@@ -107,9 +128,84 @@ class DevicesTest < ScaffoldTestCase
     assert_empty VueScaffold::Audit.where(item_type: 'WireguardPeer', item_id: tunnel.id, event: 'security') # (a refused download records nothing)
   end
 
+  test 'its owner downloads all its tunnels in one zip, a disabled node\'s left out' do
+    @hub3 = Node.create!(name: 'hub3', endpoint: 'hub3.example.org', tunnel_ipv4: '10.30.0.0/24', enabled: false)
+    sign_in(@alice, PASSWORD)
+    assert_includes row_actions(@laptop), 'download_all'
+
+    get WireguardConfig.vs_member_path('download_all', id: @laptop.id), headers: { 'Accept' => 'text/html' }
+    assert_response :ok
+    assert_equal 'no-store', response.headers['Cache-Control']
+    assert_equal 'application/zip', response.media_type
+    assert_match(/attachment; filename="laptop.zip"/, response.headers['Content-Disposition'])
+    files = {}
+    Zip::InputStream.open(StringIO.new(response.body)) { |zip| while (entry = zip.get_next_entry) do files[entry.name] = zip.read end }
+    assert_equal %w[hub1.conf hub2.conf], files.keys
+    [ @hub1, @hub2 ].each do |node|
+      assert_equal @laptop.wireguard_peers.find_by!(node:).to_conf, files["#{node.name}.conf"]
+    end
+
+    audit = VueScaffold::Audit.where(item_type: 'WireguardConfig', item_id: @laptop.id, event: 'security').sole
+    assert_equal 'wireguard_configs_downloaded', audit.message
+    assert_equal 'alice', audit.operator
+    assert_equal({ 'wireguard_device' => 'Alice: laptop', 'tunnels' => 'hub1, hub2' }, audit.meta)
+    assert_audits_list_shows(audit, 'WireGuard configs downloaded (zip)')
+  end
+
+  test 'nobody else downloads all of it, admins neither; nor a disabled device\'s' do
+    path = WireguardConfig.vs_member_path('download_all', id: @laptop.id)
+    sign_in(@bob, PASSWORD)
+    get path, headers: { 'Accept' => 'text/html' }
+    assert_includes [ 403, 404 ], response.status
+
+    sign_in(@admin, PASSWORD)
+    get path, headers: { 'Accept' => 'text/html' }
+    assert_includes [ 403, 404 ], response.status
+    assert_not_includes row_actions(@laptop), 'download_all'
+
+    @laptop.update!(enabled: false)
+    sign_in(@alice, PASSWORD)
+    get path, headers: { 'Accept' => 'text/html' }
+    assert_includes [ 403, 404 ], response.status
+    assert_empty VueScaffold::Audit.where(item_type: 'WireguardConfig', item_id: @laptop.id, event: 'security')
+  end
+
+  test 'an admin simulating a user sees and makes devices as that user' do
+    sign_in(@admin, PASSWORD)
+    assert_equal 200, scaffold(:post, "/en/admin/users/#{@alice.id}/simulate").status
+
+    assert_equal [ 'laptop' ], names(scaffold(:get, DEVICES))
+    assert_equal 201, scaffold(:post, DEVICES, { name: 'tablet', persistent_keepalive: 25 }).status
+    assert_equal @alice, WireguardConfig.find_by!(name: 'tablet').configurable
+    assert_equal %w[laptop tablet], names(scaffold(:get, DEVICES)).sort
+    assert_includes [ 403, 404 ], scaffold(:get, "#{DEVICES}/#{@phone.id}").status # (bob's: not alice's)
+    assert_not WireguardConfig.new(configurable: @bob).authorized_for?(@admin.tap { it.simulated_user = @alice }, 'update')
+  end
+
   private
 
+  # the entry on the Audits screen, as the gem renders it (a site admin's)
+  def assert_audits_list_shows(audit, text)
+    sign_in(@admin, PASSWORD)
+    list = scaffold(:get, VueScaffold::Audit.vs_collection_path)
+    assert_equal 200, list.status
+    row = list.body.dig('_scaffold_', 'items').find { it['id'] == audit.id }
+    assert row, 'not listed'
+    assert_includes row.to_json, text
+  end
+
+  # the row's actions the client shows (true: allowed)
+  def row_actions(config)
+    row = scaffold(:get, DEVICES).body.dig('_scaffold_', 'items').find { it['id'] == config.id }
+    (row || {}).fetch('_actions_', {}).select { |_, allowed| allowed }.keys
+  end
+
   def user(login, admin: false) = VueScaffold::User.create!(login:, name: login.capitalize, email: "#{login}@example.invalid", password: PASSWORD, admin:)
+
+  def form_columns(result)
+    assert_equal 200, result.status, result.body.inspect
+    result.body.dig('_panel_', 'components').map { it['column'] }
+  end
 
   def names(result)
     assert_equal 200, result.status, result.body.inspect

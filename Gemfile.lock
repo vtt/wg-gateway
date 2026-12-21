@@ -1,6 +1,6 @@
 GIT
   remote: git@github.com:vtt/vue_scaffold.git
-  revision: 80b7b5007d03f21337362e17ae92a8280c510b69
+  revision: d7aca8ae1d270f8a448d739260b0a26cf31616ff
   branch: main
   specs:
     vue_scaffold (0.1.0)
@@ -324,6 +324,7 @@ GEM
     rexml (3.4.9)
     rotp (6.4.0)
     rqrcode_core (2.1.0)
+    rubyzip (3.8.0)
     safety_net_attestation (0.5.0)
       jwt (>= 2.0, < 4.0)
     securerandom (0.4.1)
@@ -416,6 +417,7 @@ DEPENDENCIES
   rails (~> 8.1.0)
   rails-i18n
   redis
+  rubyzip (~> 3.0)
   skiplock (~> 1.1)
   sshkit-interactive
   syslog
@@ -549,6 +551,7 @@ CHECKSUMS
   rexml (3.4.9) sha256=a4417c2a090afb34312101e2af84cadd00f107ac8871d887175b362e80026162
   rotp (6.4.0) sha256=e2de8e0dfda5729b430f384e6233432bf0402c4f57ca270fa0cc1b5a42ed49f2
   rqrcode_core (2.1.0) sha256=f303b85df89c1b8fc5ee8dc19808c9dc4330e6329b660d99d4a8cbb36ca13051
+  rubyzip (3.8.0) sha256=8070670978873ffcedf72bcebba3f522f8e6f79139d11500e266c2553925d71b
   safety_net_attestation (0.5.0) sha256=c8cd01dd550dbe8553862918af6355a04672db11d218ec96104ce3955293f2aa
   securerandom (0.4.1) sha256=cc5193d414a4341b6e225f0cb4446aceca8e50d5e1888743fac16987638ea0b1
   skiplock (1.1.9) sha256=cf54e4c615ca7d664c2eec5dc5a53b3a5a43d7e82b6e95d8323e87a1571f536c

@@ -1,0 +1,74 @@
+require 'test_helper'
+
+# Home: the menu's order, the dashboard every user sees (their access and
+# tunnels), and the exit nodes a user reads through their own tunnels.
+class HomeTest < ScaffoldTestCase
+  PASSWORD = 'Secret-pass-123'
+
+  setup do
+    @hub1 = Node.create!(name: 'hub1', endpoint: 'hub1.example.org', tunnel_ipv4: '10.10.0.0/24', ipv4: '198.51.100.1')
+    @team = Team.create!(name: 'portal')
+    @web = Server.create!(name: 'web', team: @team, ipv4: '203.0.113.5')
+    @john = VueScaffold::User.create!(login: 'john', name: 'John', email: 'john@example.invalid', password: PASSWORD)
+    @admin = VueScaffold::User.create!(login: 'root', name: 'Root', email: 'root@example.invalid', password: PASSWORD, admin: true)
+    AccessRoute.create!(target: @team, grantee: @john)
+    @phone = @john.wireguard_configs.create!(name: 'phone')
+  end
+
+  test 'every user joins VPN: Users, which holds the dashboard alone' do
+    group = VueScaffold::Group.find_by!(name: 'VPN: Users')
+    assert VueScaffold::Membership.exists?(group: group, user: @john)
+    assert_equal [ [ 'dashboard', nil, nil ] ], group.permissions.pluck(:name, :item_type, :item_id)
+    assert @john.site_permission?('dashboard')
+  end
+
+  test 'the dashboard: a user\'s access and tunnels; nodes, replication and sign-ins for site admins' do
+    widgets = dashboard(@john)
+    assert_equal %w[my_access my_tunnels], widgets.map { it[:id] }
+    assert_equal [ [ 'web', 'portal', '203.0.113.5' ] ], widget(widgets, 'my_access')
+    assert_equal [ [ 'phone', 'hub1', '10.10.0.2', 'never', '', '' ] ], widget(widgets, 'my_tunnels')
+
+    admin = dashboard(@admin).map { it[:id] }
+    assert_includes admin, 'exit_nodes'
+    assert_includes admin, 'replication'
+    assert_empty widget(dashboard(@admin), 'my_tunnels'), 'their own devices: none'
+  end
+
+  test 'an admin simulating a user sees that user\'s dashboard' do
+    @admin.simulated_user = @john
+    assert_equal [ [ 'phone', 'hub1', '10.10.0.2', 'never', '', '' ] ], widget(dashboard(@admin), 'my_tunnels')
+  end
+
+  test 'a user\'s tunnels show their exit node; the node reads without its operators\' columns' do
+    sign_in(@john, PASSWORD)
+    item = scaffold(:get, WireguardPeer.vs_collection_path).body.dig('_scaffold_', 'items').sole
+    assert_equal 'hub1', item.dig('node', 'value')
+
+    assert Node.authorized_for?(@john, 'read')
+    assert_not Node.authorized_for?(@john, 'update')
+    assert Node.authorized_column_for?(@john, 'read', 'endpoint')
+    assert_not Node.authorized_column_for?(@john, 'read', 'sync_error')
+    assert_not Node.authorized_column_for?(@john, 'read', 'ipv4')
+
+    other = VueScaffold::User.create!(login: 'bob', name: 'Bob', email: 'bob@example.invalid', password: PASSWORD)
+    assert_not Node.authorized_for?(other, 'read'), 'no device: no node'
+  end
+
+  test 'the menu: Home, VPN, Devices (Tunnels below it), Security, Maintenance' do
+    load Rails.root.join('db/seeds.rb')
+    top = VueScaffold::Menu.where(parent_id: nil).order(:order).pluck(:name) - %w[replication] # (the gem's, with replication set up: last)
+    assert_equal %w[home vpn devices security maintenance], top
+    assert_equal 'devices', VueScaffold::Menu.find_by!(name: 'devices.tunnels').parent.name
+    assert_equal 'vue_scaffold_root_path', VueScaffold::Menu.find_by!(name: 'home').link
+  end
+
+  private
+
+  def dashboard(user) = VueScaffold.config.dashboard.payload(user)
+
+  def widget(widgets, id)
+    found = widgets.find { it[:id] == id }
+    assert found, "#{id}: not shown"
+    found[:rows] || found[:data] || found.except(:id, :type, :title, :area, :refresh, :order)
+  end
+end

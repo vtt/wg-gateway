@@ -15,9 +15,8 @@ class Node < ApplicationRecord
 
   scope :enabled, -> { where(enabled: true) }
 
-  validates :name, presence: true, uniqueness: true
+  validates :name, presence: true, uniqueness: true, format: { with: /\A[a-z0-9_]{1,32}\z/, message: 'is lowercase letters, digits and _ (at most 32): the name its app instance runs as' }
   validates :endpoint, presence: true
-  validates :replication_node, uniqueness: true, format: { with: /\A[a-z0-9_]{1,32}\z/ }, allow_nil: true
   validates :listen_port, numericality: { only_integer: true, in: 1..65_535 }
   validates :mtu, numericality: { only_integer: true, in: 1280..9000 }, allow_nil: true
   validate :tunnel_subnets
@@ -26,13 +25,55 @@ class Node < ApplicationRecord
 
   def self.vs_untracked_columns = %w[synced_at sync_error]
 
-  # the node this app instance runs on: its replication name
-  # (config/replication.yml node:), or VPN_NODE when replication is off; nil
+  # the node this app instance runs on: the one named as the instance (its replication name
+  # in config/replication.yml node:, or VPN_NODE when replication is off); nil
   # on an instance that runs on no node
   def self.local_name = VueScaffold::Replication.settings&.node || ENV['VPN_NODE'].presence
-  def self.local = (name = local_name) && find_by(replication_node: name)
+  def self.local = (name = local_name) && find_by(name:)
 
   def to_label = name
+
+  # The grants, plus reading the nodes their own devices' tunnels end on: a
+  # tunnel shows its exit node, and the node's endpoint and key are in the
+  # configs they download anyway. Not its operational columns (below).
+  def self.authorized_query(user, permission = 'read', options = {})
+    query = super
+    user = WireguardConfig.acting(user)
+    return query unless permission.to_s == 'read' && WireguardConfig.signed_in?(user) && !user.admin?
+
+    tunnels = WireguardPeer.joins(:wireguard_config).merge(WireguardConfig.devices.where(configurable_id: user.id))
+    return query unless tunnels.exists? # (none: nothing added, so no Exit nodes screen either)
+
+    theirs = unscoped.where(id: tunnels.select(:node_id))
+    VueScaffold.denied_query?(query) ? theirs : query.or(theirs)
+  end
+
+  OPERATOR_COLUMNS = %w[description ipv4 ipv6 synced_at sync_error].freeze
+
+  # (to whoever reads a node by its tunnels alone: the operators' columns
+  # need a grant on nodes)
+  def self.authorized_column_for?(user, permission = 'read', column)
+    return false unless super
+    acting = WireguardConfig.acting(user)
+    return true unless OPERATOR_COLUMNS.include?(column.to_s) && WireguardConfig.signed_in?(acting) && !acting.admin?
+
+    VueScaffold::Permission.unscoped.where(enabled: true, name: permission.to_s, item_type: name, group_id: acting.grant_group_ids).exists?
+  end
+
+  def self.vs_config
+    {
+      label: 'Exit nodes',
+      menu: { name: 'vpn.nodes', parent: 'vpn', label: 'Exit nodes', icon: 'fa-door-open', order: 30 },
+      list: { columns: %i[name enabled endpoint listen_port tunnel_ipv4 tunnel_ipv6 synced_at sync_error wireguard_peers] },
+      create: { columns: %i[name description enabled endpoint listen_port ipv4 ipv6 tunnel_ipv4 tunnel_ipv6 dns mtu] },
+      columns: {
+        name: { description: 'the name the app on that machine runs as: VPN_NODE, then its vue_scaffold replication node name' },
+        wireguard_peers: { label: 'Peers' },
+        synced_at: { label: 'Last synced' }
+      },
+      sorting: { name: :asc }
+    }
+  end
   def public_key = wireguard_config&.public_key
 
   # its own tunnel addresses

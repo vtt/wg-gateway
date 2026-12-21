@@ -1,4 +1,8 @@
 en:
   audit:
     messages:
-      wireguard_config_downloaded: "%{user} downloaded the WireGuard config of %{tunnel}"
+      # (no %{values}: the gem fills a message only from its own meta keys,
+      # VueScaffold::Audit::MESSAGE_VALUES. Who: the entry's operator; what:
+      # its item, the tunnel or the device; the rest is in its meta)
+      wireguard_config_downloaded: "WireGuard config downloaded"
+      wireguard_configs_downloaded: "WireGuard configs downloaded (zip)"

@@ -35,7 +35,7 @@ class WireguardConfig < ApplicationRecord
 
   # a new device is the signed-in user's (it's not a form field: nested under
   # a user or a server, the screen fills it in)
-  before_validation(on: :create) { self.configurable ||= Thread.current[:current_user] }
+  before_validation(on: :create) { self.configurable ||= self.class.acting(Thread.current[:current_user]) }
   before_validation :generate_private_key, if: -> { private_key.blank? }
   before_validation :derive_public_key, if: :will_save_change_to_private_key?
   before_validation :default_keepalive, on: :create
@@ -57,7 +57,7 @@ class WireguardConfig < ApplicationRecord
   def self.vs_config
     {
       label: 'Devices',
-      menu: { name: 'devices', label: 'Devices', icon: 'fa-laptop', order: 100 },
+      menu: { name: 'devices', label: 'Devices', icon: 'fa-laptop', order: 200 }, # (Home 10, VPN 100, Devices 200, Security, Maintenance: db/seeds.rb)
       list: { columns: %i[name configurable enabled expires_at wireguard_peers] },
       show: { columns: %i[name configurable enabled expires_at public_key persistent_keepalive allowed_ips wireguard_peers] },
       create: { columns: %i[name enabled expires_at persistent_keepalive allowed_ips] },
@@ -70,16 +70,42 @@ class WireguardConfig < ApplicationRecord
       secrets: %i[private_key],
       actions: {
         regenerate: { type: :member, permission: 'regenerate', confirm: true, label: 'New keys', icon: 'fa-key',
-                      confirm_text: 'Its tunnels stop connecting until they are downloaded again.' }
+                      confirm_text: 'Its tunnels stop connecting until they are downloaded again.' },
+        download_all: { type: :member, download: true, permission: 'download_all', label: 'Download all', icon: 'fa-file-archive' }
       }
     }
   end
 
   def self.signed_in?(user) = user.is_a?(VueScaffold::User) && user.enabled
 
-  # site admins: every config; a user: their own devices
+  # who the rules judge: the user an admin simulates, else the user (the gem
+  # passes the admin, with simulated_user set; its own rules do the same)
+  def self.acting(user) = (user.simulated_user if user.respond_to?(:simulated_user)) || user
+
+  def self.vs_download_actions = %w[download_all] # (a link the browser opens: a zip of its tunnels' .conf files)
+
+  # the download's rule (the menu, and the request: WireguardConfigsController)
+  def self.download_all_authorized_for?(user, record = nil, options = {})
+    record ? record.authorized_for?(user, 'download_all', options) : authorized_for?(user, 'download_all', options)
+  end
+
+  # The Devices screen lists devices alone (a user's: theirs; site admins:
+  # everyone's). A server's config is reached nested, from its Server row; a
+  # node's own key pair is internal and listed nowhere.
+  def self.vs_list_scope(nesting:, params:, **)
+    nesting.present? ? nil : devices
+  end
+
+  # site admins: every config; a user: their own devices. Download all: what
+  # a tunnel's download allows (WireguardPeer): a user their own devices, an
+  # admin servers' too, never another user's
   def self.authorized_query(user, permission = 'read', options = {})
     return none unless signed_in?(user)
+    user = acting(user)
+    if permission.to_s == 'download_all'
+      own = unscoped.devices.where(configurable_id: user.id)
+      return user.admin? ? own.or(unscoped.where(configurable_type: 'Server')) : own
+    end
     return unscoped if user.admin?
 
     OWNER_PERMISSIONS.include?(permission.to_s) ? unscoped.devices.where(configurable_id: user.id) : none
@@ -87,11 +113,15 @@ class WireguardConfig < ApplicationRecord
 
   # signed-in users get the list, New and the actions (on their own devices)
   def self.authorized_for?(user, permission = 'read', options = {})
-    signed_in?(user) && (user.admin? || OWNER_PERMISSIONS.include?(permission.to_s))
+    return false unless signed_in?(user)
+    user = acting(user)
+    (user.admin? || OWNER_PERMISSIONS.include?(permission.to_s) || permission.to_s == 'download_all')
   end
 
   def authorized_for?(user, permission = 'read', options = {})
     return false unless self.class.signed_in?(user)
+    user = self.class.acting(user)
+    return downloadable_peers(user).any? if permission.to_s == 'download_all'
     return true if user.admin?
 
     OWNER_PERMISSIONS.include?(permission.to_s) && owned_by?(user)
@@ -99,13 +129,40 @@ class WireguardConfig < ApplicationRecord
 
   # users read every column of their devices, and write all but the admins'
   def self.authorized_column_for?(user, permission, column)
+    user = acting(user)
     return true if user.respond_to?(:admin?) && user.admin?
 
     permission.to_s == 'read' || !ADMIN_COLUMNS.include?(column.to_s)
   end
 
+  # allowed_ips are a server's networks behind it: on its config's form alone
+  # (made in the server's nested list, or a server's edited); a device's
+  # routes come from its owner's access route
+  def self.vs_form_columns(_action, columns, record:, nesting:)
+    server = record ? record.server? : nesting.is_a?(Hash) && nesting['parent'] == 'Server'
+    server ? columns : columns - %w[allowed_ips]
+  end
+
+  # (a private model answers for its records too: the same rule)
+  def authorized_column_for?(user, permission, column) = self.class.authorized_column_for?(user, permission, column)
+
+  # the tunnels user may download (WireguardPeer's rule: active, its node enabled)
+  def downloadable_peers(user) = wireguard_peers.includes(:node).select { it.authorized_for?(user, 'download') }.sort_by { it.node.name }
+
+  # those tunnels' .conf files in one zip (the WireGuard apps import it whole)
+  def to_zip(user)
+    Zip::OutputStream.write_buffer do |zip|
+      downloadable_peers(user).each do |peer|
+        zip.put_next_entry(peer.conf_filename)
+        zip.write(peer.to_conf)
+      end
+    end.string
+  end
+
+  def zip_filename = "#{(device? ? name : to_label).to_s.gsub(/[^a-zA-Z0-9_.-]+/, '-').presence || 'wireguard'}.zip"
+
   # (New: not placed yet, it will be theirs; afterwards, a device of theirs)
-  def owned_by?(user) = (new_record? && configurable_id.nil?) || (device? && configurable_id == user.id)
+  def owned_by?(user) = (new_record? && configurable_id.nil?) || (device? && configurable_id == self.class.acting(user).id)
 
   module ScaffoldActions
     def action_regenerate

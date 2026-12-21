@@ -37,3 +37,13 @@ plugin :tmp_restart
 # Specify the PID file. Defaults to tmp/pids/server.pid in development.
 # In other environments, only set the PID file if requested.
 pidfile ENV["PIDFILE"] if ENV["PIDFILE"]
+
+# This node's WireGuard interface and iptables rules as soon as the server is
+# up (after a reboot: none until the first sync), not at the next minute's
+# cron. Skiplock runs the job in this process (async mode); a request
+# already waiting is enough.
+after_booted do
+  Rails.application.executor.wrap { NodeSyncJob.request }
+rescue StandardError => e
+  Rails.logger.error("Boot sync not requested: #{e.class}: #{e.message}") # (the cron's next minute still syncs)
+end

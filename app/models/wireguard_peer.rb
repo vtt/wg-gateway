@@ -35,6 +35,7 @@ class WireguardPeer < ApplicationRecord
   def self.vs_config
     {
       label: 'Tunnels',
+      menu: { name: 'devices.tunnels', parent: 'devices', label: 'Tunnels', icon: 'fa-route', order: 10 }, # (a user: their devices'; site admins: every one)
       list: { columns: %i[wireguard_config node ipv4 ipv6 last_handshake_at rx_bytes tx_bytes] },
       columns: {
         wireguard_config: { label: 'Device' },
@@ -63,6 +64,7 @@ class WireguardPeer < ApplicationRecord
   # site admins: every tunnel; a user: their devices'
   def self.authorized_query(user, permission = 'read', options = {})
     return none unless WireguardConfig.signed_in?(user)
+    user = WireguardConfig.acting(user)
     return unscoped if user.admin? && permission.to_s != 'download'
     return none unless OWNER_PERMISSIONS.include?(permission.to_s)
 
@@ -72,7 +74,7 @@ class WireguardPeer < ApplicationRecord
   end
 
   def self.authorized_for?(user, permission = 'read', options = {})
-    WireguardConfig.signed_in?(user) && (user.admin? || OWNER_PERMISSIONS.include?(permission.to_s))
+    WireguardConfig.signed_in?(user) && (WireguardConfig.acting(user).admin? || OWNER_PERMISSIONS.include?(permission.to_s))
   end
 
   # download: the device's owner, while it's active and the node enabled (a
@@ -80,6 +82,7 @@ class WireguardPeer < ApplicationRecord
   def authorized_for?(user, permission = 'read', options = {})
     return false unless WireguardConfig.signed_in?(user)
 
+    user = WireguardConfig.acting(user)
     config = wireguard_config
     if permission.to_s == 'download'
       return false unless config&.active? && node&.enabled?

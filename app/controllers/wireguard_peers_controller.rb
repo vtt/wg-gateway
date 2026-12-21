@@ -10,7 +10,7 @@ class WireguardPeersController < ApplicationController
     # in the tunnel's audit trail (its operator, IP address and place filled
     # in from the request): who took a copy of the device's private key
     VueScaffold::Audit.generate(event: :security, item_type: @model.name, item_id: @record.id, message: 'wireguard_config_downloaded',
-                                meta: { 'user' => @user.to_label, 'tunnel' => @record.to_label })
+                                meta: { 'tunnel' => @record.to_label })
     response.headers['Cache-Control'] = 'no-store'
     send_data @record.to_conf, filename: @record.conf_filename, type: 'application/octet-stream', disposition: 'attachment'
   end

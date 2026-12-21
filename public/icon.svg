@@ -1,3 +1,17 @@
-<svg width="512" height="512" xmlns="http://www.w3.org/2000/svg">
-  <circle cx="256" cy="256" r="256" fill="red"/>
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512">
+  <title>VPN</title>
+  <!-- the shield: protected access -->
+  <path d="M256 20 L452 88 V232 C452 364 368 452 256 494 C144 452 60 364 60 232 V88 Z" fill="#0f766e"/>
+  <path d="M256 20 L452 88 V232 C452 364 368 452 256 494 Z" fill="#0d6b63"/>
+  <!-- a hub and its spokes: devices and servers meeting at an exit node -->
+  <g fill="#ffffff">
+    <polygon points="268.0,268.0 268.0,144.0 244.0,144.0 244.0,268.0"/>
+    <polygon points="250.0,257.6 142.6,319.6 154.6,340.4 262.0,278.4"/>
+    <polygon points="250.0,278.4 357.4,340.4 369.4,319.6 262.0,257.6"/>
+    <circle cx="256" cy="268" r="48"/>
+    <circle cx="256.0" cy="144.0" r="34"/>
+    <circle cx="148.6" cy="330.0" r="34"/>
+    <circle cx="363.4" cy="330.0" r="34"/>
+  </g>
+  <circle cx="256" cy="268" r="20" fill="#0f766e"/>
 </svg>

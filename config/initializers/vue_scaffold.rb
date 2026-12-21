@@ -2,12 +2,27 @@
 # Read when routes are drawn, so set here rather than in to_prepare.
 # VueScaffold.config.mount_path = '/admin'
 
+# The PostgreSQL role replication peers log in as, the same on every node:
+# this app's own, not the gem's default vs_peer that other apps on a shared
+# PostgreSQL server may use (docs/design/replication.md §3.2).
+VueScaffold.config.replication_role = 'vpn_peer'
+
 # VueScaffold settings. App classes are reloadable, so configure after boot
 # (and again on every reload in development).
 Rails.application.config.to_prepare do
   VueScaffold.configure do |config|
     # layout of the page shell that boots the Vue client
     config.layout = 'scaffold'
+    # the site's icon (tab, home screen, sign-in pages): a shield with a hub
+    # and spokes, public/icon.png (512 px, rendered from public/icon.svg:
+    # magick -background none -density 192 public/icon.svg -resize 512x512
+    # -depth 8 -strip public/icon.png); admins can change it (site_icon)
+    config.favicon = '/icon.png'
+    # the site's logo (sign-in screens, the navbar's left, leading to Home):
+    # the mark and "VPN" on a teal badge of its own, so it reads on every
+    # theme; public/logo.svg (440x128, its letters drawn: no font needed);
+    # admins can change it (site_logo)
+    config.logo = '/logo.svg'
     # base class of the gem's mailers (login, password reset notices)
     config.parent_mailer = 'ApplicationMailer'
 
@@ -30,12 +45,48 @@ Rails.application.config.to_prepare do
     # Origins besides this site allowed to make POST/PUT/DELETE requests.
     # config.allowed_origins = [ 'https://admin.example.com' ]
 
-    # The dashboard at the root path.
+    # The dashboard at the root path (the Home menu): what the signed-in user
+    # may reach and their tunnels; for site admins, the exit nodes, the
+    # replication and sign-ins too. Shown to the groups holding the
+    # site-wide `dashboard` permission: "VPN: Users", which every user joins
+    # (VPNUser), and site admins. Blocks get the user judged: the simulated
+    # one while a site admin simulates.
     config.dashboard do |d|
-      d.values('Application', area: :left, admin: true) do
+      signed_in = ->(user) { user.is_a?(VueScaffold::User) }
+
+      d.table('My access', id: 'my_access', order: 10, if: signed_in, columns: %w[Server Team Addresses],
+              empty: 'No access yet: an administrator adds your access routes') do |user|
+        Server.accessible_by(WireguardConfig.acting(user)).includes(:team).order(:name)
+              .map { [ it.name, it.team&.name, [ it.ipv4, it.ipv6 ].compact.map(&:to_s).join(', ') ] }
+      end
+
+      d.table('My tunnels', id: 'my_tunnels', order: 20, refresh: 60, if: signed_in,
+              columns: [ 'Device', 'Exit node', 'Address', 'Last connected', 'Sent', 'Received' ],
+              empty: 'No devices yet: add one on the Devices screen') do |user|
+        WireguardPeer.joins(:wireguard_config).includes(:node, :wireguard_config)
+                     .merge(WireguardConfig.devices.where(configurable_id: WireguardConfig.acting(user).id))
+                     .order('wireguard_configs.name', 'wireguard_peers.ipv4').map do |peer|
+          size = ->(bytes) { bytes.to_i.zero? ? '' : ActiveSupport::NumberHelper.number_to_human_size(bytes) }
+          seen = peer.last_handshake_at ? "#{ActionController::Base.helpers.time_ago_in_words(peer.last_handshake_at)} ago" : 'never'
+          [ peer.wireguard_config.name, peer.node.name, peer.ipv4.to_s, seen, size.(peer.rx_bytes), size.(peer.tx_bytes) ]
+        end
+      end
+
+      d.table('Exit nodes', id: 'exit_nodes', area: :left, order: 10, refresh: 60, admin: true,
+              columns: [ 'Node', 'Endpoint', 'Synced', 'Connected', 'Error' ]) do
+        connected = WireguardPeer.where(last_handshake_at: 3.minutes.ago..).group(:node_id).count
+        Node.order(:name).map do |node|
+          synced = node.synced_at ? "#{ActionController::Base.helpers.time_ago_in_words(node.synced_at)} ago" : 'never'
+          [ node.enabled ? node.name : "#{node.name} (disabled)", "#{node.endpoint}:#{node.listen_port}", synced, connected[node.id].to_i, node.sync_error ]
+        end
+      end
+      d.values('Application', area: :left, order: 20, admin: true) do
         { 'Rails' => Rails.version, 'Ruby' => RUBY_VERSION, 'Environment' => Rails.env }
       end
-      # d.scaffold 'Recent activity', model: 'VueScaffold::Audit' # a model's list (docs/actions.md: the widgets)
+
+      d.replication area: :right, order: 10
+      d.sign_ins area: :right, order: 20
+      d.failed_jobs order: 30
     end
 
     # `User` as a short name for VueScaffold::User in the app's code

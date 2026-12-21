@@ -4,9 +4,7 @@
     <title><%= VueScaffold.site_title %></title>
     <meta name="viewport" content="initial-scale=1.0, maximum-scale=1.0, minimum-scale=1.0, user-scalable=no" />
     <meta charset="utf-8">
-    <link rel="icon" href="/icon.png" type="image/png">
-    <link rel="icon" href="/icon.svg" type="image/svg+xml">
-    <link rel="apple-touch-icon" href="/icon.png">
+    <%= vs_favicon_tags %><%# the site's icon: the site_icon setting, else config.favicon %>
     <%= vue_scaffold_meta_tags %>
     <%= vite_client_tag %>
     <%= vite_javascript_tag 'scaffold' %>

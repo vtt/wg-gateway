@@ -1,5 +1,8 @@
 # The VPN's own tables, a WireGuard hub-and-spoke network:
 #
+#   teams              servers grouped (a team's, a site's): access is granted
+#                      to a whole team (every server in it, those added later
+#                      too) or to one server
 #   servers            the resources users reach. Every exit node's public
 #                      address is allowed in their firewalls, so any node
 #                      reaches a server at its own ipv4 / ipv6; a server
@@ -14,8 +17,9 @@
 #   wireguard_peers    a config on one node: its tunnel addresses there. A
 #                      user's device is a peer of every node: its download
 #                      holds one tunnel per node, with the same key pair
-#   server_accesses    which users reach which servers: a grant to one user,
-#                      or to a group (its enabled members)
+#   access_routes      which users reach which servers: a grant of one team
+#                      or one server (its target), to one user or one group
+#                      (its grantee: the group's enabled members)
 #
 # How access is enforced: a node's iptables rules allow, for each user peer's
 # tunnel addresses, only the addresses of the servers its user was granted
@@ -26,7 +30,7 @@
 # AllowedIPs in a user's download are the same routes, for routing only.
 #
 # vue_scaffold's permissions (admin.permissions) stay for administration only:
-# who may manage servers, nodes and their server_accesses (a team admin, its
+# who may manage servers, nodes and their access_routes (a team admin, its
 # team's servers), not who may reach them.
 #
 # Keys are secrets: private_key and preshared_key hold Active Record
@@ -43,7 +47,24 @@ class CreateVPNSchema < ActiveRecord::Migration[8.1]
   def change
     uuidv7 = VueScaffold::AuditPartitions.uuidv7_sql(connection)
 
+    create_table :teams, id: :uuid, default: -> { uuidv7 } do |t|
+      t.string :name, null: false
+      t.string :description
+      t.boolean :enabled, null: false, default: true # off: none of its servers is reached
+      t.uuid :group_id # its group ("Team: <name>", made with it): read on the team, its servers and their access routes
+      t.integer :lock_version, null: false, default: 0
+      t.jsonb :__vs_data__, null: false, default: {} # who created / updated it (VueScaffold::Auditable)
+      t.timestamps null: false
+    end
+    add_index :teams, :name, unique: true
+    add_index :teams, :enabled
+    add_index :teams, :group_id # (not unique: only the team's own callback sets it, and a unique value needs a cluster-wide claim)
+    add_foreign_key :teams, "#{platform_schema}.groups", column: :group_id, on_delete: :nullify
+
     create_table :servers, id: :uuid, default: -> { uuidv7 } do |t|
+      # its team (none: a server on its own). A team's delete is refused while
+      # it has servers (Team); one deleted elsewhere (replication) leaves them on their own
+      t.references :team, type: :uuid, index: true, foreign_key: { on_delete: :nullify }
       t.string :name, null: false
       t.string :description
       t.boolean :enabled, null: false, default: true
@@ -68,7 +89,6 @@ class CreateVPNSchema < ActiveRecord::Migration[8.1]
       t.string :description
       t.boolean :enabled, null: false, default: true
       t.string :endpoint, null: false                     # host name or address the peers dial (Endpoint = endpoint:listen_port)
-      t.string :replication_node                          # the app instance running on it: its replication name (config/replication.yml node:)
       t.integer :listen_port, null: false, default: 51821 # (51820: vue_scaffold replication's mesh)
       t.inet :ipv4                                        # public addresses: the ones the servers allow
       t.inet :ipv6
@@ -82,6 +102,7 @@ class CreateVPNSchema < ActiveRecord::Migration[8.1]
       t.jsonb :__vs_data__, null: false, default: {}      # who created / updated it (VueScaffold::Auditable)
       t.timestamps null: false
 
+      t.check_constraint "name ~ '^[a-z0-9_]{1,32}$'", name: 'nodes_name_format' # (replication's node names)
       t.check_constraint 'listen_port BETWEEN 1 AND 65535', name: 'nodes_listen_port_range'
       t.check_constraint 'mtu IS NULL OR mtu BETWEEN 1280 AND 9000', name: 'nodes_mtu_range'
       t.check_constraint 'ipv4 IS NULL OR family(ipv4) = 4', name: 'nodes_ipv4_family'
@@ -95,7 +116,6 @@ class CreateVPNSchema < ActiveRecord::Migration[8.1]
     end
     add_index :nodes, :name, unique: true
     add_index :nodes, %i[endpoint listen_port], unique: true
-    add_index :nodes, :replication_node, unique: true
     add_index :nodes, :enabled
     add_index :nodes, :created_at
     add_index :nodes, :updated_at
@@ -161,13 +181,15 @@ class CreateVPNSchema < ActiveRecord::Migration[8.1]
     add_index :wireguard_peers, :created_at
     add_index :wireguard_peers, :updated_at
 
-    # a grant: one user, or one group (vue_scaffold's, in its schema), to one
-    # server; real foreign keys, so a deleted user, group or server takes its
-    # grants with it
-    create_table :server_accesses, id: :uuid, default: -> { uuidv7 } do |t|
-      t.references :server, type: :uuid, null: false, index: false, foreign_key: { on_delete: :cascade }
-      t.uuid :user_id
-      t.uuid :group_id
+    # a grant: one team (every server in it) or one server, to one user or one
+    # group (vue_scaffold's, in its schema); real foreign keys, so a deleted
+    # team, server, user or group takes its grants with it
+    # target: a Team (every server in it, those added later too) or a Server;
+    # grantee: a user or a group (its enabled members). Polymorphic, so no
+    # foreign keys: their models delete their routes (dependent: :destroy)
+    create_table :access_routes, id: :uuid, default: -> { uuidv7 } do |t|
+      t.references :target, type: :uuid, polymorphic: true, null: false, index: false
+      t.references :grantee, type: :uuid, polymorphic: true, null: false, index: false
       t.boolean :enabled, null: false, default: true
       t.string :description                          # why it was granted (a ticket, a project)
       t.datetime :starts_at                          # none: from now
@@ -176,19 +198,16 @@ class CreateVPNSchema < ActiveRecord::Migration[8.1]
       t.jsonb :__vs_data__, null: false, default: {} # who created / updated it (VueScaffold::Auditable)
       t.timestamps null: false
 
-      t.check_constraint 'num_nonnulls(user_id, group_id) = 1', name: 'server_accesses_one_grantee'
-      t.check_constraint 'expires_at IS NULL OR starts_at IS NULL OR expires_at > starts_at', name: 'server_accesses_period'
+      t.check_constraint "target_type IN ('Team', 'Server')", name: 'access_routes_target_type'
+      t.check_constraint "grantee_type IN ('VueScaffold::User', 'VueScaffold::Group')", name: 'access_routes_grantee_type'
+      t.check_constraint 'expires_at IS NULL OR starts_at IS NULL OR expires_at > starts_at', name: 'access_routes_period'
     end
-    add_foreign_key :server_accesses, "#{platform_schema}.users", column: :user_id, on_delete: :cascade
-    add_foreign_key :server_accesses, "#{platform_schema}.groups", column: :group_id, on_delete: :cascade
-    add_index :server_accesses, %i[server_id user_id], unique: true, where: 'user_id IS NOT NULL'
-    add_index :server_accesses, %i[server_id group_id], unique: true, where: 'group_id IS NOT NULL'
-    add_index :server_accesses, :user_id   # a user's servers (with their groups')
-    add_index :server_accesses, :group_id
-    add_index :server_accesses, :enabled
-    add_index :server_accesses, :expires_at
-    add_index :server_accesses, :created_at
-    add_index :server_accesses, :updated_at
+    add_index :access_routes, %i[target_type target_id grantee_type grantee_id], unique: true, name: 'index_access_routes_on_target_and_grantee' # (one route a pair; a team's or server's routes)
+    add_index :access_routes, %i[grantee_type grantee_id] # a user's servers (with their groups')
+    add_index :access_routes, :enabled
+    add_index :access_routes, :expires_at
+    add_index :access_routes, :created_at
+    add_index :access_routes, :updated_at
   end
 
   private

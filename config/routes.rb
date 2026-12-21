@@ -4,6 +4,7 @@ Rails.application.routes.draw do
   vue_scaffold do
     # your own HTTP routes for your screens (uploads) go here
     get 'wireguard_peers/:id/download', to: 'wireguard_peers#download' # a tunnel's WireGuard config (WireguardPeer.vs_download_actions)
+    get 'wireguard_configs/:id/download_all', to: 'wireguard_configs#download_all' # a device's tunnels in one zip (WireguardConfig.vs_download_actions)
   end
   # Define your application routes per the DSL in https://guides.rubyonrails.org/routing.html
 

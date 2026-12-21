@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="440" height="128" viewBox="0 0 440 128">
+  <title>VPN</title>
+  <!-- a badge of its own, so it reads on any theme's navbar and on the sign-in card -->
+  <rect width="440" height="128" rx="26" fill="#0f766e"/>
+  <!-- the mark (public/icon.svg), reversed: a white shield, the hub and spokes in teal -->
+  <g transform="translate(18 12) scale(0.2)">
+    <path d="M256 20 L452 88 V232 C452 364 368 452 256 494 C144 452 60 364 60 232 V88 Z" fill="#ffffff"/>
+    <g fill="#0f766e">
+      <polygon points="268.0,268.0 268.0,144.0 244.0,144.0 244.0,268.0"/>
+      <polygon points="250.0,257.6 142.6,319.6 154.6,340.4 262.0,278.4"/>
+      <polygon points="250.0,278.4 357.4,340.4 369.4,319.6 262.0,257.6"/>
+      <circle cx="256" cy="268" r="48"/>
+      <circle cx="256.0" cy="144.0" r="34"/>
+      <circle cx="148.6" cy="330.0" r="34"/>
+      <circle cx="363.4" cy="330.0" r="34"/>
+    </g>
+    <circle cx="256" cy="268" r="20" fill="#ffffff"/>
+  </g>
+  <!-- VPN, drawn (no font needed) -->
+  <g fill="#ffffff">
+    <polygon points="138,28 158,28 180,82 202,28 222,28 190,100 170,100"/>
+    <path d="M238 28 H290 A27 27 0 0 1 290 82 H256 V100 H238 Z M256 46 V64 H290 A9 9 0 0 0 290 46 Z" fill-rule="evenodd"/>
+    <polygon points="334,28 352,28 398,76 398,28 416,28 416,100 398,100 352,52 352,100 334,100"/>
+  </g>
+</svg>
