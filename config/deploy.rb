@@ -16,8 +16,9 @@ set :format, :airbrussh
 set :format_options, command_output: false, log_file: 'log/capistrano.log', color: :auto, truncate: :auto
 set :keep_releases, 5
 set :application, 'vpn'
-# the repository the servers clone (by ssh, with the forwarded agent)
-set :repo_url, -> { ENV['VPN_REPO_URL'] || abort('VPN_REPO_URL=git@github.com:<owner>/<repo>.git: the repository the servers clone') }
+# the repository the servers clone, by ssh with the forwarded agent
+# (VPN_REPO_URL: another one, a fork)
+set :repo_url, -> { ENV['VPN_REPO_URL'] || 'git@github.com:vtt/wg-gateway.git' }
 set :branch, ENV.fetch('BRANCH', 'main')
 # Bundler's git gems (vue_scaffold: private, by ssh like the app) through
 # Capistrano's git wrapper: the forwarded agent, GitHub's host key not asked
@@ -43,8 +44,10 @@ set :wireguard_tools_version, '1.0.20250521'
 set :vpn_interface, 'wg-vpn'
 set :vpn_dir, -> { "#{shared_path}/wireguard" }
 set :linked_dirs, %w[log tmp/pids tmp/cache tmp/sockets storage public/vite]
-# (each server's own; replication.yml written by vue_scaffold's replication:nodes from the stage file)
-set :linked_files, %w[config/database.yml config/master.key config/replication.yml]
+# (each server's own; replication.yml written by vue_scaffold's replication:nodes from the stage file;
+# sso.yml its single sign-on providers, written commented out the first time: config/sso.yml.example;
+# skiplock.yml its job settings, config/skiplock.yml.example the first time)
+set :linked_files, %w[config/database.yml config/master.key config/replication.yml config/sso.yml config/skiplock.yml]
 # with replication, every node migrates its own database (schema changes don't replicate)
 set :migration_servers, -> { release_roles(fetch(:migration_role)) }
 # replication: a new cluster's first node seeded by the deploy (vue_scaffold's

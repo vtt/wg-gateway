@@ -1,0 +1,32 @@
+# This server's single sign-on providers (VueScaffold::SSO.load_file): copy
+# to config/sso.yml on each server (not checked in; the deploy links it like
+# database.yml, and writes this file commented out the first time), with
+# that server's providers: a test provider on staging, the real one in
+# production. No providers: no single sign-on. ERB allowed, so secrets can
+# stay in the credentials. A restart takes a change.
+#
+# Each top-level key is a provider's key (what the sign-in links name).
+# Settings: issuer, client_id, client_secret, scope (default "openid email
+# profile"), redirect_uri (default this request's host +
+# /admin/sessions/authorize; %{host}: the request's host), token_auth,
+# params, leeway, label (a translation key, or the text), icon, keep_claims,
+# and this server's defaults for signup, accept_unverified_email,
+# link_email, email_claim. Register the redirect URI with the provider.
+#
+# A user signs in with a provider when its email matches theirs (users are
+# made in the app, or by the Pritunl import: signup stays off, so a provider
+# account alone gets no one in).
+microsoft: # an Entra ID tenant (Office 365)
+  issuer: https://login.microsoftonline.com/<tenant id>/v2.0
+  client_id: <%= Rails.application.credentials.dig(:sso, :microsoft, :client_id) %>
+  client_secret: <%= Rails.application.credentials.dig(:sso, :microsoft, :client_secret) %>
+  scope: openid email profile
+  redirect_uri: https://%{host}/admin/sessions/authorize
+  link_email: email
+  label: Microsoft
+identity: # any OpenID Connect provider
+  issuer: https://identity.example.org
+  client_id: <%= Rails.application.credentials.dig(:sso, :identity, :client_id) %>
+  client_secret: <%= Rails.application.credentials.dig(:sso, :identity, :client_secret) %>
+  redirect_uri: https://%{host}/admin/sessions/authorize
+  label: Single sign-on

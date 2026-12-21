@@ -260,7 +260,7 @@ namespace :setup do
       end
       execute :chmod, 'g+x', "/home/#{server.user}" unless test("[ \"$(stat -c %A /home/#{server.user} | cut -c7)\" = x ]")
       # the group reads nothing secret: owner-only
-      %w[config/database.yml config/master.key config/replication.yml nginx/vpn/private.pem].each do |file|
+      %w[config/database.yml config/master.key config/replication.yml config/sso.yml nginx/vpn/private.pem].each do |file|
         path = "#{fetch :deploy_to}/shared/#{file}"
         execute :chmod, '600', path if test("[ -f #{path} ] && [ \"$(stat -c %a #{path})\" != 600 ]")
       end
@@ -371,6 +371,19 @@ namespace :setup do
         commented = File.read('config/replication.yml.example').lines.map { |line| line.start_with?('#') ? line : "# #{line}" }.join
         upload!(StringIO.new(commented), "#{shared}/config/replication.yml")
         execute :chmod, '600', "#{shared}/config/replication.yml"
+      end
+      # sso.yml (each server its own providers): the example, commented out
+      # (no single sign-on until its providers are filled in; a restart
+      # takes a change)
+      unless test("[ -f #{shared}/config/sso.yml ]")
+        commented = File.read('config/sso.yml.example').lines.map { |line| line.start_with?('#') ? line : "# #{line}" }.join
+        upload!(StringIO.new(commented), "#{shared}/config/sso.yml")
+        execute :chmod, '600', "#{shared}/config/sso.yml"
+      end
+      # skiplock.yml (each server its own): the example as it is (workers: 0,
+      # its jobs run inside puma)
+      unless test("[ -f #{shared}/config/skiplock.yml ]")
+        upload!('config/skiplock.yml.example', "#{shared}/config/skiplock.yml")
       end
       unless test("[ -f #{shared}/puma.rb ]")
         deploy_to = fetch(:deploy_to)

@@ -105,7 +105,11 @@ VPN_NODE=hub1 VPN_INTERFACE=wg-vpn0 bin/rails server
 | `VPN_MAX_DEVICES` | `10` | devices per user |
 
 Replication is configured in `config/replication.yml` (see
-`config/replication.yml.example`).
+`config/replication.yml.example`), single sign-on in `config/sso.yml` (see
+`config/sso.yml.example`; none there: no single sign-on), background jobs
+in `config/skiplock.yml` (see `config/skiplock.yml.example`). Each is the
+server's own, not checked in: the deploy writes them from the examples the
+first time.
 
 ## Deploying
 
@@ -122,11 +126,12 @@ Give each node a tunnel subnet of its own (10.100.0.0/16, 10.101.0.0/16,
 ...). Leave out `mesh:` on a single server: replication stays off. Then:
 
 ```sh
-VPN_REPO_URL=git@example.org:owner/repo.git cap production deploy
+cap production deploy     # VPN_REPO_URL=... to deploy from another repository
 ```
 
-The first deploy asks for the database settings and uploads
-`config/master.key`; it creates the exit node from `vpn:` once (change it in
+The first deploy asks for the database settings, uploads
+`config/master.key`, and writes `config/sso.yml` commented out (fill in its
+providers in `shared/config/sso.yml`, then restart); it creates the exit node from `vpn:` once (change it in
 the app afterwards), installs NodeSync's sudo rules, and runs puma and the
 replicator as systemd services behind nginx (a self-signed certificate until
 you replace it). Open TCP 80 and 443 and the node's UDP port in your

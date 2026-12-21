@@ -42,3 +42,6 @@ node_modules
 
 # each server its own (shared/config/replication.yml: config/replication.yml.example)
 /config/replication.yml
+/config/sso.yml
+# skiplock's settings differ per server (config/skiplock.yml.example: the deploy's first copy)
+/config/skiplock.yml
