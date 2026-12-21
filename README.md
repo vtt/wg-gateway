@@ -52,7 +52,11 @@ permissions, audit trail and replication) and skiplock (background jobs).
 - **Firewall per peer:** each device's tunnel addresses may reach only its
   user's servers, both ways; replies to closed access are cut too.
 - **Safe subnets:** a node's tunnel subnet may not overlap another node's, a
-  server's address or networks, or the replication mesh.
+  server's address or networks, or the replication mesh; a server's networks
+  may not overlap another server's networks or address, whatever their teams.
+- **Servers behind NAT:** a server's context menu adds its tunnel, edits the
+  networks behind it, and downloads its configs; each node routes those
+  networks into the tunnel. See [A network behind NAT](#a-network-behind-nat).
 - **Pritunl import:** moves users, organizations' access, servers and routes
   over from a Pritunl `mongodump` (never its keys); a dry run by default.
 - **Capistrano deploy** for a fresh Debian or Ubuntu server: builds what it
@@ -75,7 +79,10 @@ The deploy installs all of these (`cap <stage> deploy`).
 
 - Ruby 4.0.10, PostgreSQL 18, Redis, Node.js
 - WireGuard and passwordless sudo for the exact commands NodeSync runs, to
-  sync a node locally (`bin/rails vpn:sudoers` prints them)
+  sync a node locally (`bin/rails vpn:sudoers` prints them), and its route
+  helper installed root-owned:
+  `sudo install -o root -g root -m 0755 lib/sbin/vpn-routes /usr/local/sbin/vpn-routes`
+  (the deploy installs it)
 
 ## Getting started (development)
 
@@ -137,6 +144,47 @@ replicator as systemd services behind nginx (a self-signed certificate until
 you replace it). Open TCP 80 and 443 and the node's UDP port in your
 provider's firewall.
 
+## A network behind NAT
+
+A home or office network reaches the VPN through a machine there that
+connects out to every exit node; no port is opened on its side. Like any
+server, it belongs to a team, and whoever reaches the team may download its
+tunnel (its private key included): give it a team of its own, with a group
+of only the people who may run it.
+
+1. **Teams → New**, e.g. "Home network", then **Create security group** on
+   it, and add its owner to the group.
+2. **Servers → New**, e.g. "home-server", with no address, in that team.
+3. On the server's context menu: **Add tunnel (behind NAT)**, then **Edit
+   tunnel (behind NAT)** to set its allowed IPs: the networks behind it.
+   Prefer single hosts (`192.168.201.10/32`) or an unusual range: a common
+   one (`192.168.1.0/24`) clashes with the users' own local networks.
+4. **Download tunnel** (the owner, on the server's context menu): a zip with
+   one `.conf` per exit node.
+5. On the machine (Linux), run them all at once, so users reach it through
+   whichever node they connect to:
+
+   ```sh
+   sudo cp *.conf /etc/wireguard/
+   sudo systemctl enable --now wg-quick@hub1 wg-quick@hub2 wg-quick@hub3
+   ```
+
+   They don't clash: each routes only its own node's tunnel subnet, and
+   carries no DNS or listen port. (The WireGuard apps for Windows, macOS and
+   phones run one tunnel at a time: use Linux, or a router that runs several
+   WireGuard interfaces, such as OpenWrt, pfSense or OPNsense.)
+6. If the networks behind it are other machines, let it forward to them, and
+   masquerade the tunnels' traffic so replies come back (or route the exit
+   nodes' subnets to it on the home router):
+
+   ```sh
+   echo 'net.ipv4.ip_forward = 1' | sudo tee /etc/sysctl.d/90-vpn.conf
+   sudo sysctl -p /etc/sysctl.d/90-vpn.conf
+   sudo iptables -t nat -A POSTROUTING -s 10.100.0.0/16 -d 192.168.201.0/24 -j MASQUERADE  # each node's subnet
+   ```
+7. Users with access download their devices' configs again: those now route
+   the networks too.
+
 ## Importing from Pritunl
 
 ```sh
@@ -163,7 +211,7 @@ adds only what's missing.
 | Task | |
 | --- | --- |
 | `bin/rails vpn:import:pritunl` | import a Pritunl dump (above) |
-| `bin/rails vpn:sudoers` | the sudo rules this node's sync needs (exact commands) |
+| `bin/rails vpn:sudoers` | the sudo rules this node's sync needs (exact commands, no wildcards: made from the node's address, MTU and paths, so run it again after changing them) |
 | `bin/rails test` | the test suite |
 
 ## Not supported

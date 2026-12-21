@@ -213,6 +213,77 @@ class DevicesTest < ScaffoldTestCase
     assert_not WireguardConfig.new(configurable: @bob).authorized_for?(@admin.tap { it.simulated_user = @alice }, 'update')
   end
 
+  test 'Add tunnel (behind NAT): a server\'s context menu, until it has one; its column then links to it; site admins only' do
+    home = Server.create!(name: 'home-server')
+    sign_in(@alice, PASSWORD)
+    assert_includes [ 403, 404 ], scaffold(:post, Server.vs_member_path('add_tunnel', id: home.id)).status
+    assert_nil home.reload.wireguard_config
+
+    sign_in(@admin, PASSWORD)
+    row = -> { scaffold(:get, '/en/admin/servers').body.dig('_scaffold_', 'items').find { it['id'] == home.id } }
+    assert row.call['_actions_']['add_tunnel']
+    assert_nil row.call.dig('wireguard_config', 'link'), 'nothing to open yet'
+
+    added = scaffold(:post, Server.vs_member_path('add_tunnel', id: home.id))
+    assert_equal 201, added.status
+    tunnel = home.reload.wireguard_config
+    assert_equal [ @hub1, @hub2 ].map(&:id).sort, tunnel.wireguard_peers.pluck(:node_id).sort, 'a peer of every node'
+    assert_equal tunnel.id, row.call.dig('wireguard_config', 'id')
+    assert row.call.dig('wireguard_config', 'link')
+    assert_not row.call['_actions_']['add_tunnel'], 'once'
+
+    assert row.call['_actions_']['edit_tunnel']
+    form = scaffold(:get, Server.vs_member_path('edit_tunnel', id: home.id))
+    assert_equal 200, form.status
+    panel = form.body['_panel_']
+    assert_includes panel['components'].map { it['column'] }, 'allowed_ips'
+    update = panel['buttons'].find { it['method'] == 'PUT' }
+    assert_equal WireguardConfig.vs_member_path(id: tunnel.id), update['url'], 'saved on the tunnel'
+    assert_equal 200, scaffold(:put, update['url'], { allowed_ips: [ '192.168.201.1/32' ], lock_version: tunnel.reload.lock_version }).status
+    assert_equal [ '192.168.201.1/32' ], tunnel.reload.allowed_ips.map { ApplicationRecord.cidr(it) }
+
+    sign_in(@alice, PASSWORD)
+    assert_includes [ 403, 404 ], scaffold(:get, Server.vs_member_path('edit_tunnel', id: home.id)).status
+  end
+
+  test 'a server\'s tunnel (behind NAT): downloaded by whoever reaches it through its team, and site admins; no one else' do
+    home = Server.create!(name: 'home-server', teams: [ Team.create!(name: 'Tin\'s home network') ])
+    tunnel = home.create_wireguard_config!(allowed_ips: [ '192.168.201.1/32' ])
+    Team.administrators_group!
+    home.teams.first.create_group!(@admin) # (its security group: read on the team, its route)
+    VueScaffold::Group.find_by!(name: 'VPN Team: Tin\'s home network').memberships.create!(user: @bob)
+    zip = WireguardConfig.vs_member_path('download_all', id: tunnel.id)
+
+    sign_in(@bob, PASSWORD)
+    row = scaffold(:get, '/en/admin/servers').body.dig('_scaffold_', 'items').find { it['id'] == home.id }
+    assert row['_actions_']['download_tunnel'], 'on its context menu'
+    ready = scaffold(:get, Server.vs_member_path('download_tunnel_ready', id: home.id))
+    assert_equal zip, ready.body['url']
+    get zip, headers: { 'Accept' => 'text/html' }
+    assert_response :success
+    assert_equal 'application/zip', response.media_type
+    peer = tunnel.wireguard_peers.find_by(node: @hub1)
+    get WireguardPeer.vs_member_path('download', id: peer.id), headers: { 'Accept' => 'text/html' }
+    assert_response :success
+    assert_includes response.body, tunnel.private_key
+
+    sign_in(@alice, PASSWORD) # (reaches web, not home)
+    assert_includes [ 403, 404 ], scaffold(:get, Server.vs_member_path('download_tunnel_ready', id: home.id)).status
+    get zip, headers: { 'Accept' => 'text/html' }
+    assert_includes [ 403, 404 ], response.status
+    get WireguardPeer.vs_member_path('download', id: peer.id), headers: { 'Accept' => 'text/html' }
+    assert_includes [ 403, 404 ], response.status
+
+    sign_in(@admin, PASSWORD)
+    get zip, headers: { 'Accept' => 'text/html' }
+    assert_response :success
+
+    home.teams.first.update!(enabled: false) # (no route: no download)
+    sign_in(@bob, PASSWORD)
+    get zip, headers: { 'Accept' => 'text/html' }
+    assert_includes [ 403, 404 ], response.status
+  end
+
   private
 
   # the entry on the Audits screen, as the gem renders it (a site admin's)

@@ -9,7 +9,8 @@ require 'json'
 #   vpn:node      the server's exit node in the app, from its vpn: settings in
 #                 config/deploy/<stage>.rb, the first time (the app's after)
 #   vpn:sudoers   NodeSync's sudo rules (bin/rails vpn:sudoers: exact
-#                 commands, made from the node's subnets and the app's paths)
+#                 commands, made from the node's subnets and the app's paths),
+#                 and its route helper, /usr/local/sbin/vpn-routes
 #
 # And, while vue_scaffold's Capistrano tasks know only the gem's default
 # replication role (vs_peer), this app's (config.replication_role, in
@@ -105,6 +106,9 @@ namespace :vpn do
   desc "NodeSync's sudo rules on each exit node (bin/rails vpn:sudoers: exact commands; again after a node's subnets change)"
   task :sudoers do
     on roles(:app) do |server|
+      # the route helper its rules name: root-owned, outside the app (whose user mustn't change it)
+      helper = '/usr/local/sbin/vpn-routes'
+      sudo "install -o root -g root -m 0755 #{current_path}/lib/sbin/vpn-routes #{helper}" unless test("cmp -s #{current_path}/lib/sbin/vpn-routes #{helper}")
       rules = within(current_path) do
         # (sbin on the PATH: the rules name each command's full path, as sudo finds it)
         with({ rails_env: fetch(:stage), user: server.user, path: "#{fetch :ruby_bin}:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin" }.merge(vpn_env(server))) do

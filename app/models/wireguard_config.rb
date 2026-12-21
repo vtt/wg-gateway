@@ -32,6 +32,10 @@ class WireguardConfig < ApplicationRecord
   scope :enabled, -> { where(enabled: true) }
   scope :active, -> { enabled.where('wireguard_configs.expires_at IS NULL OR wireguard_configs.expires_at > ?', Time.current) }
   scope :devices, -> { where(configurable_type: 'VueScaffold::User') }
+  # the servers' configs with a network behind them overlapping network (a CIDR)
+  scope :networks_overlapping, lambda { |network|
+    where(configurable_type: 'Server').where('EXISTS (SELECT 1 FROM unnest(wireguard_configs.allowed_ips) n WHERE n && CAST(:network AS inet))', network: network.to_s)
+  }
 
   # a new device is the signed-in user's (it's not a form field: nested under
   # a user or a server, the screen fills it in)
@@ -79,6 +83,9 @@ class WireguardConfig < ApplicationRecord
     }
   end
 
+  # the tunnels of the servers user reaches (their groups' routes to the servers' teams)
+  def self.reachable_servers(user) = unscoped.where(configurable_type: 'Server', configurable_id: Server.accessible_by(user).select(:id))
+
   def self.signed_in?(user) = user.is_a?(VueScaffold::User) && user.enabled
 
   # who the rules judge: the user an admin simulates, else the user (the gem
@@ -100,14 +107,15 @@ class WireguardConfig < ApplicationRecord
   end
 
   # site admins: every config; a user: their own devices. Download all: what
-  # a tunnel's download allows (WireguardPeer): a user their own devices, an
-  # admin servers' too, never another user's
+  # a tunnel's download allows (WireguardPeer): a user their own devices and
+  # the tunnels of the servers they reach (a server behind NAT: its team's,
+  # through their groups), an admin every server's too; never another user's
   def self.authorized_query(user, permission = 'read', options = {})
     return none unless signed_in?(user)
     user = acting(user)
     if permission.to_s == 'download_all'
       own = unscoped.devices.where(configurable_id: user.id)
-      return user.admin? ? own.or(unscoped.where(configurable_type: 'Server')) : own
+      return own.or(user.admin? ? unscoped.where(configurable_type: 'Server') : reachable_servers(user))
     end
     return unscoped if user.admin?
 
@@ -229,7 +237,17 @@ class WireguardConfig < ApplicationRecord
     errors.add(:allowed_ips, 'are for servers only') if allowed_ips.present? && !server?
     # (a network behind a server inside an exit node's tunnel subnet: that node couldn't route to it)
     Array(allowed_ips).each do |network|
-      Node.overlapping(self.class.cidr(network)).order(:name).each { errors.add(:allowed_ips, "#{self.class.cidr(network)} overlaps exit node #{it.name}'s tunnel subnet") }
+      cidr = self.class.cidr(network)
+      Node.overlapping(cidr).order(:name).each { errors.add(:allowed_ips, "#{cidr} overlaps exit node #{it.name}'s tunnel subnet") }
+      # (every node routes a network to one peer: a network another server
+      # claims, or holding another server's address, would take its traffic;
+      # whatever their teams)
+      self.class.networks_overlapping(cidr).where.not(id:).includes(:configurable).each do
+        errors.add(:allowed_ips, "#{cidr} overlaps the networks behind server #{it.configurable&.name}")
+      end
+      Server.addressed_in(cidr).where.not(id: (configurable_id if server?)).order(:name).each do
+        errors.add(:allowed_ips, "#{cidr} holds server #{it.name}'s address: its traffic would go into this tunnel")
+      end
     end
   end
 

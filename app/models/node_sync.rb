@@ -25,7 +25,15 @@
 #                      address, the one the servers allow (MASQUERADE)
 #   with one jump into each from FORWARD, INPUT and POSTROUTING, added once.
 #   The rules are applied before the peers, so a new peer is never let
-#   through unfiltered.
+#   through unfiltered;
+# - routes into the interface for the networks behind servers (their
+#   allowed_ips: WireGuard picks the peer, but the kernel must send the
+#   traffic to the interface first; wg-quick would add them, `wg` doesn't).
+#   Tagged with a protocol of their own (ROUTE_PROTO), so only the app's
+#   are changed: the ones missing added, the stale ones removed, through
+#   ROUTE_HELPER (lib/sbin/vpn-routes, installed root-owned: it takes only
+#   add/del <network> on stdin, never `ip -batch`, whose netns exec runs any
+#   program); nothing run when they're as they should be.
 #
 # It applies only when something changed (a digest of what it would write)
 # or the interface is missing (a reboot), and in full every hour anyway (a
@@ -39,14 +47,19 @@ class NodeSync
   DEFAULT_MTU = 1420
   FULL_APPLY_EVERY = 1.hour
   STATS_EVERY = 5.minutes
+  # the routing protocol number the app's routes carry (ip route ... proto 233),
+  # telling them from every other route on the interface
+  ROUTE_PROTO = 233
+  # the root-owned helper that changes them (lib/sbin/vpn-routes; cap vpn:sudoers installs it)
+  ROUTE_HELPER = '/usr/local/sbin/vpn-routes'
 
   Error = Class.new(StandardError)
 
   # The machine: root commands through sudo, and what any user may read.
   class Shell
     # runs command as root; its output, or Error (allow_failure: whether it worked)
-    def run(*command, allow_failure: false)
-      out, err, status = Open3.capture3('sudo', '-n', *command)
+    def run(*command, allow_failure: false, stdin: '')
+      out, err, status = Open3.capture3('sudo', '-n', *command, stdin_data: stdin)
       return status.success? if allow_failure
       return out if status.success?
 
@@ -60,6 +73,16 @@ class NodeSync
     def addresses(name)
       IO.popen([ 'ip', '-o', 'address', 'show', 'dev', name, 'scope', 'global' ], err: File::NULL, &:read)
         .scan(%r{\binet6?\s+(\S+/\d+)}).flatten
+    end
+
+    # its routes tagged proto, as CIDRs (a host route: /32, /128)
+    def routes(name, proto)
+      %w[-4 -6].flat_map do |family|
+        IO.popen([ 'ip', family, '-o', 'route', 'show', 'dev', name, 'proto', proto.to_s ], err: File::NULL, &:read).lines.filter_map do |line|
+          destination = line.split.first or next
+          destination.include?('/') ? destination : "#{destination}/#{family == '-4' ? 32 : 128}"
+        end
+      end
     end
 
     def forwarding?(family)
@@ -100,6 +123,7 @@ class NodeSync
     ensure_jumps
     ensure_interface
     shell.run('wg', 'syncconf', interface, wg_path.to_s)
+    sync_routes
     save_state(digest: digest, applied_at: now.to_i)
     node.update_columns(synced_at: now, sync_error: nil)
   end
@@ -122,6 +146,15 @@ class NodeSync
     @peers ||= node.wireguard_peers.includes(wireguard_config: :configurable).sort_by(&:id)
                    .select { it.wireguard_config.active? && it.wireguard_config.configurable&.enabled? }
   end
+
+  # the networks behind this node's servers, routed into the interface
+  def routes
+    @routes ||= peers.select { it.wireguard_config.server? }
+                     .flat_map { |peer| peer.wireguard_config.allowed_ips.map { ApplicationRecord.cidr(it) } }.uniq.sort
+  end
+
+  # what makes the interface's routes these (ROUTE_HELPER's lines; none: as they are)
+  def route_changes(current) = (current - routes).map { "del #{it}" } + (routes - current).map { "add #{it}" }
 
   # the interface's config, in wg(8)'s format (for wg syncconf)
   def wg_conf
@@ -176,7 +209,7 @@ class NodeSync
       bin = family == 4 ? 'iptables' : 'ip6tables'
       [ [ restore_command(family), '--noflush', rules_path(family).to_s ] ] +
         jumps.flat_map { |table, chain, rule| [ [ bin, '-t', table, '-C', chain, *rule ], [ bin, '-t', table, '-I', chain, '1', *rule ] ] }
-    end + interface_commands + [ flush_command, [ 'wg', 'syncconf', interface, wg_path.to_s ], [ 'wg', 'show', interface, 'dump' ] ]
+    end + interface_commands + [ flush_command, [ 'wg', 'syncconf', interface, wg_path.to_s ], [ ROUTE_HELPER, interface ], [ 'wg', 'show', interface, 'dump' ] ]
   end
 
   # the app's own chains, named after the interface (WG-VPN0-FORWARD), so
@@ -239,6 +272,12 @@ class NodeSync
 
   def flush_command = [ 'ip', 'address', 'flush', 'dev', interface, 'scope', 'global' ]
 
+  # the app's routes made what they should be (a batch only when they differ)
+  def sync_routes
+    changes = route_changes(shell.routes(interface, ROUTE_PROTO))
+    shell.run(ROUTE_HELPER, interface, stdin: "#{changes.join("\n")}\n") if changes.any?
+  end
+
   # the files root reads (the private keys in them: the app's alone)
   def write_files
     FileUtils.mkdir_p(dir, mode: 0o700)
@@ -252,7 +291,7 @@ class NodeSync
   end
 
   def digest
-    @digest ||= Digest::SHA256.hexdigest([ wg_conf, *families.map { rules(it) }, interface_commands.inspect ].join("\0"))
+    @digest ||= Digest::SHA256.hexdigest([ wg_conf, *families.map { rules(it) }, interface_commands.inspect, routes.inspect ].join("\0"))
   end
 
   def apply_due?(now)

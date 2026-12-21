@@ -4,6 +4,8 @@ namespace :vpn do
     node = Node.local or abort "This instance runs on no node: set VPN_NODE (or replication's node name) to a node's name"
     user = ENV.fetch('USER', 'deploy')
     commands = NodeSync.new(node).privileged_commands.map do |command|
+      next command.join(' ') if command.first.start_with?('/') # (the route helper: installed there, root-owned)
+
       path = ENV['PATH'].split(':').map { File.join(it, command.first) }.find { File.executable?(it) } ||
              %w[/usr/sbin /usr/bin /sbin /bin].map { File.join(it, command.first) }.find { File.executable?(it) } or
              abort "#{command.first}: not installed"
@@ -12,6 +14,9 @@ namespace :vpn do
     puts "# /etc/sudoers.d/vpn: node #{node.name}, for NodeSyncJob (check with visudo -cf)"
     puts '# Made from the node\'s subnets, MTU and the app\'s paths: run again after changing them.'
     commands.each { puts "#{user} ALL=(root) NOPASSWD: #{it}" }
+    unless File.executable?(NodeSync::ROUTE_HELPER)
+      warn "#{NodeSync::ROUTE_HELPER}: not installed: sudo install -o root -g root -m 0755 lib/sbin/vpn-routes #{NodeSync::ROUTE_HELPER}"
+    end
   end
 
   namespace :import do

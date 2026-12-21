@@ -6,8 +6,9 @@
 # On screen, a device's Tunnels (scaffold :private): made by the system (one
 # per node), never by hand; its owner reads them and downloads each one's
 # WireGuard config (WireguardPeersController#download, the row's Download).
-# A device's private key goes to its owner only, never to a site admin;
-# admins download the tunnels of servers behind NAT.
+# A device's private key goes to its owner only, never to a site admin. A
+# server behind NAT's tunnels: to whoever reaches the server (their groups'
+# routes to its team), and to site admins.
 class WireguardPeer < ApplicationRecord
   scaffold :private, :auditing
 
@@ -84,7 +85,8 @@ class WireguardPeer < ApplicationRecord
     return none unless OWNER_PERMISSIONS.include?(permission.to_s)
 
     own = WireguardConfig.devices.where(configurable_id: user.id)
-    own = own.or(WireguardConfig.where(configurable_type: 'Server')) if user.admin? # (download: servers' tunnels, never a user's)
+    # (download: the servers' tunnels too, never another user's)
+    own = own.or(user.admin? ? WireguardConfig.where(configurable_type: 'Server') : WireguardConfig.reachable_servers(user)) if permission.to_s == 'download'
     unscoped.joins(:wireguard_config).merge(own)
   end
 
@@ -93,7 +95,7 @@ class WireguardPeer < ApplicationRecord
   end
 
   # download: the device's owner, while it's active and the node enabled (a
-  # server's tunnel: site admins)
+  # server's tunnel: whoever reaches the server, and site admins)
   def authorized_for?(user, permission = 'read', options = {})
     return false unless WireguardConfig.signed_in?(user)
 
@@ -102,7 +104,9 @@ class WireguardPeer < ApplicationRecord
     if permission.to_s == 'download'
       return false unless config&.active? && node&.enabled?
 
-      config.device? ? config.configurable_id == user.id : user.admin?
+      return config.configurable_id == user.id if config.device?
+
+      config.server? && (user.admin? || Server.accessible_by(user).exists?(config.configurable_id))
     else
       user.admin? || (OWNER_PERMISSIONS.include?(permission.to_s) && config&.device? && config.configurable_id == user.id)
     end

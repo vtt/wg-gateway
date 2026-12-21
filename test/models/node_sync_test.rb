@@ -4,18 +4,21 @@ class NodeSyncTest < ActiveSupport::TestCase
   include ActiveJob::TestHelper
   # The machine, faked: records the root commands, answers `wg show dump`.
   class FakeShell
-    attr_accessor :interface_up, :dump, :fail_on, :addresses_up
-    attr_reader :commands
+    attr_accessor :interface_up, :dump, :fail_on, :addresses_up, :routes_up
+    attr_reader :commands, :stdin
 
     def initialize
       @commands = []
+      @stdin = {}
       @interface_up = false
       @dump = ''
       @addresses_up = []
+      @routes_up = []
     end
 
-    def run(*command, allow_failure: false)
+    def run(*command, allow_failure: false, stdin: '')
       @commands << command
+      @stdin[command] = stdin
       raise NodeSync::Error, "#{command.join(' ')}: refused" if fail_on && command.join(' ').include?(fail_on)
       return false if allow_failure # (iptables -C: no jump yet)
 
@@ -25,6 +28,7 @@ class NodeSyncTest < ActiveSupport::TestCase
 
     def interface?(_name) = interface_up
     def addresses(_name) = addresses_up
+    def routes(_name, _proto) = routes_up
     def forwarding?(_family) = true
   end
 
@@ -140,6 +144,45 @@ class NodeSyncTest < ActiveSupport::TestCase
     assert flush, 'the stale /16 taken off'
     assert flush < @shell.commands.index([ 'ip', 'address', 'replace', '10.10.0.1/24', 'dev', 'wg-vpn' ])
     assert_includes fresh.privileged_commands, %w[ip address flush dev wg-vpn scope global], 'a sudo rule of its own'
+  end
+
+  test 'the networks behind a server are routed into the interface, through the route helper: the missing added, the stale removed, nothing run when as they should be' do
+    helper = -> { @shell.commands.find { it.first == NodeSync::ROUTE_HELPER } }
+    assert sync.run!
+    assert_equal [ NodeSync::ROUTE_HELPER, 'wg-vpn' ], helper.call, 'nas\'s network'
+    assert_equal "add 192.168.50.0/24\n", @shell.stdin[helper.call]
+    assert_includes sync.privileged_commands, helper.call, 'a sudo rule of its own'
+    assert_not sync.privileged_commands.any? { it.include?('-batch') }, 'never ip -batch'
+
+    fresh = -> { NodeSync.new(@hub.reload, interface: 'wg-vpn', dir: Pathname(Dir.mktmpdir('node_sync')), shell: @shell) }
+    @shell.commands.clear
+    @shell.routes_up = [ '192.168.50.0/24' ]
+    assert fresh.call.run!
+    assert_nil helper.call, 'as they should be'
+
+    @nas.wireguard_config.update!(allowed_ips: [ '192.168.60.0/24' ])
+    @shell.commands.clear
+    assert fresh.call.run!
+    assert_equal "del 192.168.50.0/24\nadd 192.168.60.0/24\n", @shell.stdin[helper.call]
+
+    @nas.wireguard_config.update!(enabled: false)
+    assert_empty fresh.call.routes, 'a disabled tunnel: no routes'
+  end
+
+  test 'the route helper takes only add/del of a network, every line checked before any is applied' do
+    script = Rails.root.join('lib/sbin/vpn-routes').to_s
+    run = ->(input, interface = 'wg-vpn0') { Open3.capture3(script, '-n', interface, stdin_data: input) }
+    out, _err, status = run.call("add 192.168.201.1/32\ndel 10.9.0.0/16\nadd fd00:1::/64\n")
+    assert status.success?
+    assert_equal [ 'ip route replace 192.168.201.1/32 dev wg-vpn0 proto 233', 'ip route del 10.9.0.0/16 dev wg-vpn0 proto 233',
+                   'ip route replace fd00:1::/64 dev wg-vpn0 proto 233' ], out.lines.map(&:chomp)
+    [ "add 0.0.0.0/0\n", "add ::/0\n", "add default\n", "add 1.2.3.0/24 via 1.1.1.1\n", "netns exec x sh\n", "add 999.1.1.1/32\n", "add *\n",
+      "add 10.0.0.0/8\nnetns exec x sh\n" ].each do |input|
+      out, _err, status = run.call(input)
+      assert_equal 2, status.exitstatus, input
+      assert_empty out, "nothing applied: #{input}"
+    end
+    assert_equal 2, run.call('', 'wg;rm').last.exitstatus
   end
 
   test 'a missing interface (a reboot) is set up again' do

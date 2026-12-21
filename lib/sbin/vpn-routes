@@ -1,0 +1,44 @@
+#!/bin/sh
+# vpn-routes: the routes NodeSync keeps for the networks behind servers
+# (wg-gateway). Installed root-owned at /usr/local/sbin/vpn-routes; the app
+# runs it with sudo, one rule per interface (sudo -n /usr/local/sbin/vpn-routes
+# wg-vpn0), its changes on stdin, one per line:
+#
+#   add 192.168.201.0/24    ip route replace 192.168.201.0/24 dev <if> proto 233
+#   del 192.168.201.0/24    ip route del 192.168.201.0/24 dev <if> proto 233
+#
+# Only those: every line is checked before any is applied (a plain IPv4 or
+# IPv6 network, not a default route), so whoever writes its input can change
+# no other route, and run nothing else. (Not ip -batch: its "netns exec" runs
+# any program.)
+#
+# -n: print the ip commands instead of running them (a check).
+set -euf # (-f: no filename expansion of its input)
+PATH=/usr/sbin:/usr/bin:/sbin:/bin
+PROTO=233
+
+dry=
+if [ "${1-}" = "-n" ]; then dry=1; shift; fi
+[ $# -eq 1 ] || { echo "usage: vpn-routes [-n] <interface> < changes" >&2; exit 2; }
+interface=$1
+printf '%s' "$interface" | grep -Eqx '[A-Za-z0-9_=+.-]{1,15}' || { echo "vpn-routes: bad interface name" >&2; exit 2; }
+
+v4='(25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])(\.(25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])){3}/([1-9]|[12][0-9]|3[0-2])'
+v6='[0-9A-Fa-f:]*:[0-9A-Fa-f:]*/([1-9]|[1-9][0-9]|1[01][0-9]|12[0-8])'
+
+changes=$(cat)
+n=0
+for line in $(printf '%s\n' "$changes" | tr ' ' '|'); do
+  n=$((n + 1))
+  printf '%s' "$line" | grep -Eqx "(add|del)\|($v4|$v6)" || { echo "vpn-routes: line $n: not \"add|del <network>\"" >&2; exit 2; }
+done
+
+printf '%s\n' "$changes" | while read -r action network; do
+  [ -n "$action" ] || continue
+  [ "$action" = add ] && verb=replace || verb=del
+  if [ -n "$dry" ]; then
+    echo "ip route $verb $network dev $interface proto $PROTO"
+  else
+    ip route "$verb" "$network" dev "$interface" proto "$PROTO"
+  fi
+done

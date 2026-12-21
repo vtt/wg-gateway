@@ -19,6 +19,8 @@ class Server < ApplicationRecord
   has_one :wireguard_config, as: :configurable, dependent: :destroy # behind NAT only
 
   scope :enabled, -> { where(enabled: true) }
+  # the servers whose own address overlaps network (a CIDR)
+  scope :addressed_in, ->(network) { where('servers.ipv4 && CAST(:network AS inet) OR servers.ipv6 && CAST(:network AS inet)', network: network.to_s) }
   # the servers a user may reach now: in an enabled team one of their
   # groups has an active route to
   scope :accessible_by, lambda { |user|
@@ -56,8 +58,72 @@ class Server < ApplicationRecord
         team_servers: { label: 'Teams', description: 'The teams it is in: their routes reach it' },
         wireguard_config: { label: 'Tunnel (behind NAT)' }
       },
-      sorting: { name: :asc }
+      sorting: { name: :asc },
+      # (its context menu: a tunnel for a server behind NAT; the column links
+      # to an existing one only, so a new one is made here, then edited there)
+      actions: {
+        add_tunnel: { type: :member, label: 'Add tunnel (behind NAT)', icon: 'fa-network-wired', confirm: true, hidden: true,
+                      confirm_text: 'Add a WireGuard tunnel for this server? It connects out to every exit node; set the networks behind it (allowed IPs) with Edit tunnel afterwards.' },
+        # (the column's link opens the tunnel's Show only: its form from here)
+        edit_tunnel: { type: :member, label: 'Edit tunnel (behind NAT)', icon: 'fa-network-wired', hidden: true },
+        # (its config, for the server itself: whoever reaches the server, through
+        # its team; a zip, one .conf per exit node, as a device's Download all)
+        download_tunnel: { type: :member, client: 'download_when_ready', label: 'Download tunnel', icon: 'fa-file-archive', hidden: true },
+        download_tunnel_ready: { type: :member, menu: false, hidden: true }
+      }
     }
+  end
+
+  # (offered on a server with no tunnel yet, to whoever may make one: site admins)
+  def self.add_tunnel_authorized_for?(user, record = nil, options = {})
+    tunnel = WireguardConfig.new(configurable: record || new)
+    (record.nil? || record.wireguard_config.nil?) && tunnel.authorized_for?(user, 'create')
+  end
+
+  # (offered on a server with a tunnel, to whoever may change it: site admins)
+  def self.edit_tunnel_authorized_for?(user, record = nil, options = {})
+    record.nil? ? WireguardConfig.authorized_for?(user, 'update') : !!record.wireguard_config&.authorized_for?(user, 'update')
+  end
+
+  def self.download_tunnel_authorized_for?(user, record = nil, options = {})
+    record.nil? ? WireguardConfig.signed_in?(user) : !!record.wireguard_config&.authorized_for?(user, 'download_all')
+  end
+
+  def self.download_tunnel_ready_authorized_for?(...) = download_tunnel_authorized_for?(...)
+
+  module ScaffoldActions
+    # the browser downloads its tunnel's zip (WireguardConfigsController#download_all)
+    def action_download_tunnel_ready
+      return unauthorized unless @model.download_tunnel_authorized_for?(@user, @record)
+
+      @json['url'] = WireguardConfig.vs_member_path('download_all', id: @record.wireguard_config.id)
+      respond(@json, :ok)
+    end
+
+    # the tunnel's own edit form (its Update goes to the tunnel, as from its screen)
+    def action_edit_tunnel
+      return unauthorized unless @model.edit_tunnel_authorized_for?(@user, @record)
+
+      tunnel = @record.wireguard_config
+      form = VueScaffold::Handler.new(model: WireguardConfig, action: 'edit', params: ActionController::Parameters.new(id: tunnel.id, _id_: @record.id),
+                                      session:, path: WireguardConfig.vs_member_path('edit', id: tunnel.id), verb: 'GET', user: @user, current_user:)
+      result = form.prepare || form.perform('edit')
+      @json.merge!(result.json) if result.json
+      respond(@json, result.status)
+    end
+
+    def action_add_tunnel
+      return unauthorized unless @model.add_tunnel_authorized_for?(@user, @record)
+
+      @record.create_wireguard_config! # (its keepalive: the default)
+      @status = "Tunnel added to #{@record.name}: set its allowed IPs with Edit tunnel"
+      @json['_message_'] = { label: 'Add tunnel', text: ERB::Util.html_escape(@status), css_class: 'is-success' }
+      @json['_refresh_'] = true # (its column now links to the tunnel)
+      respond(@json, :created)
+    rescue ActiveRecord::RecordInvalid => e
+      @json['_message_'] = { label: 'Add tunnel', text: ERB::Util.html_escape(e.record.errors.full_messages.to_sentence), css_class: 'is-danger' }
+      respond(@json, :ok)
+    end
   end
 
   # where it is reached through node, as CIDRs: the routes in a download, the
@@ -79,6 +145,10 @@ class Server < ApplicationRecord
       next unless address && errors[column].empty?
 
       Node.overlapping(self.class.cidr(address)).order(:name).each { errors.add(column, "is inside exit node #{it.name}'s tunnel subnet") }
+      # (inside another server's networks: the nodes would send its traffic into that tunnel)
+      WireguardConfig.networks_overlapping(self.class.cidr(address)).where.not(configurable_id: id).includes(:configurable).each do
+        errors.add(column, "is inside the networks behind server #{it.configurable&.name}")
+      end
     end
   end
 end
