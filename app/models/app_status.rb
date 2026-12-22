@@ -1,32 +1,32 @@
-# Home's Version widget (config/initializers/vue_scaffold.rb): what runs here,
-# read when the widget refreshes. The release: the deploy's REVISION and
-# BRANCH files (Capistrano writes REVISION; config/deploy.rb, BRANCH), else
-# git (development); the release's time from its folder's name
-# (releases/20261222040612). Puma's processes from /proc: a cluster's
-# workers are its master's children (Puma.stats, inside a worker, is the
-# master's as it forked, not now), their memory resident memory summed
-# (skiplock runs the jobs inside them).
+# Home's Version widget (config/initializers/vue_scaffold.rb), as postgrid's:
+# what runs here, read when the widget refreshes.
+#
+# - the branch and commit from git: the checkout (development), else the
+#   repository mirror Capistrano keeps two levels above a release
+#   (releases/<time>/../../repo); the release's time from its folder's name;
+# - Puma's workers: each one's title "puma: cluster worker <n>: <master pid>",
+#   the running ones the master's children, each with its memory and its
+#   threads (the operating system's: Puma's pool, Action Cable's, skiplock's
+#   jobs...), and all of them added up; one process outside a cluster;
+# - the server's memory.
 module AppStatus
   module_function
 
   def values
-    size = ->(bytes) { bytes ? ActiveSupport::NumberHelper.number_to_human_size(bytes) : '?' }
-    memory = server_memory
-    {
-      'Branch' => branch || '?',
-      'Commit' => commit ? commit[0, 7] : '?',
-      'Released' => released,
-      'Rails' => Rails.version,
-      'Ruby' => RUBY_VERSION,
-      'Environment' => Rails.env,
-      'Puma workers' => puma_workers,
-      'Memory (app)' => size.(app_memory),
-      'Memory (server)' => memory && "#{size.(memory[:used])} of #{size.(memory[:total])}"
-    }.compact
+    { 'Branch' => git('rev-parse', '--abbrev-ref', 'HEAD'), 'Commit' => git('log', '--pretty=format:%h, %ar', '-1'), 'Released' => released,
+      'Rails' => Rails.version, 'Ruby' => RUBY_VERSION, 'Environment' => Rails.env }
+      .merge(processes).merge('Server memory' => server_memory).compact
   end
 
-  def commit = (@commit ||= release_file('REVISION') || git('rev-parse', 'HEAD'))
-  def branch = (@branch ||= release_file('BRANCH') || git('rev-parse', '--abbrev-ref', 'HEAD'))
+  def git(*args)
+    [ [], [ '--git-dir', Rails.root.join('../../repo').to_s ] ].each do |dir|
+      out, status = Open3.capture2e('git', '-C', Rails.root.to_s, *dir, *args)
+      return out.strip if status.success? && out.strip.present?
+    end
+    nil
+  rescue SystemCallError
+    nil
+  end
 
   # the release's folder name as a time (Capistrano's), nil elsewhere
   def released
@@ -36,62 +36,36 @@ module AppStatus
     Time.utc(*name.unpack('a4a2a2a2a2a2').map(&:to_i)).in_time_zone.strftime('%Y-%m-%d %H:%M %Z')
   end
 
-  def release_file(name)
-    path = Rails.root.join(name)
-    path.file? ? path.read.strip.presence : nil
+  def processes
+    index, master = $PROGRAM_NAME.match(/cluster worker (\d+): (\d+)/)&.captures
+    return { 'Workers' => 'none (one process)', 'Process' => shown(usage(Process.pid)) } unless master
+
+    workers = Dir.glob('/proc/[0-9]*/stat').filter_map do |stat|
+      pid = stat[/\d+/]
+      next unless File.read(stat).rpartition(')').last.split[1] == master # (its parent: after the name, which may hold a ")")
+
+      [ File.read("/proc/#{pid}/cmdline")[/cluster worker (\d+):/, 1].to_i, pid, usage(pid) ]
+    rescue SystemCallError # (ended meanwhile)
+      nil
+    end.sort
+    { 'Workers' => "#{workers.size} (this page from worker #{index})" }
+      .merge(workers.to_h { |n, pid, use| [ "Worker #{n}", shown(use) + (pid == Process.pid.to_s ? ' (this one)' : '') ] })
+      .merge('All workers' => shown(workers.map(&:last).transpose.map(&:sum)))
   end
 
-  def git(*args)
-    out, status = Open3.capture2e('git', '-C', Rails.root.to_s, *args)
-    status.success? ? out.strip.presence : nil
-  rescue SystemCallError
-    nil
+  # [ resident memory in kB, threads ]
+  def usage(pid)
+    status = File.read("/proc/#{pid}/status")
+    [ status[/VmRSS:\s*(\d+)/, 1].to_i, status[/Threads:\s*(\d+)/, 1].to_i ]
   end
 
-  # this process in a cluster worker: its master (puma: cluster worker 0: <master pid> ...)
-  def master_pid = cmdline(Process.pid).start_with?('puma: cluster worker') ? Process.ppid : nil
-
-  # a cluster's worker count; "single" for one process; nil outside Puma
-  def puma_workers
-    master = master_pid
-    return workers_of(master).size.to_s if master
-    return 'single process' if cmdline(Process.pid).start_with?('puma ')
-
-    nil
-  end
-
-  def workers_of(master) = children(master).select { cmdline(it).start_with?('puma: cluster worker') }
-
-  # Puma's processes' resident memory (the master and its workers), or this process's
-  def app_memory
-    master = master_pid
-    pids = master ? [ master, *children(master) ] : [ Process.pid ]
-    rss = pids.filter_map { rss_bytes(it) }
-    rss.empty? ? nil : rss.sum
-  end
+  def size(kb) = kb >= 1024 * 1024 ? format('%.1f GB', kb / 1024.0 / 1024) : "#{kb / 1024} MB"
+  def shown((kb, threads)) = "#{size(kb)}, #{threads} threads"
 
   def server_memory
-    info = File.read('/proc/meminfo').scan(/^(\w+):\s+(\d+) kB/).to_h { |key, kb| [ key, kb.to_i * 1024 ] }
-    { total: info['MemTotal'], used: info['MemTotal'] - info['MemAvailable'] } if info['MemTotal'] && info['MemAvailable']
+    info = File.read('/proc/meminfo').scan(/^(\w+):\s+(\d+) kB/).to_h { |key, kb| [ key, kb.to_i ] }
+    "#{size(info['MemTotal'] - info['MemAvailable'])} of #{size(info['MemTotal'])}" if info['MemTotal'] && info['MemAvailable']
   rescue SystemCallError
     nil
-  end
-
-  def children(pid)
-    Dir.glob("/proc/#{pid}/task/*/children").flat_map { File.read(it).split.map(&:to_i) }
-  rescue SystemCallError
-    []
-  end
-
-  def rss_bytes(pid)
-    File.read("/proc/#{pid}/status")[/^VmRSS:\s+(\d+) kB/, 1]&.to_i&.*(1024)
-  rescue SystemCallError
-    nil
-  end
-
-  def cmdline(pid)
-    File.read("/proc/#{pid}/cmdline").tr("\0", ' ').strip
-  rescue SystemCallError
-    ''
   end
 end
