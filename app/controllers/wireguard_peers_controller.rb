@@ -14,6 +14,9 @@ class WireguardPeersController < ApplicationController
     VueScaffold::Audit.generate(event: :security, item_type: @model.name, item_id: @record.id, message: 'wireguard_config_downloaded',
                                 meta: { 'tunnel' => @record.to_label })
     response.headers['Cache-Control'] = 'no-store'
-    send_data @record.to_conf, filename: @record.conf_filename, type: 'application/octet-stream', disposition: 'attachment'
+    routes = @record.routes
+    conf = @record.to_conf(routes)
+    @record.record_download!(routes) if @record.wireguard_config.device? # (its owner's copy now: ConfigReminder)
+    send_data conf, filename: @record.conf_filename, type: 'application/octet-stream', disposition: 'attachment'
   end
 end

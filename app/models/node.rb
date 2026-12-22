@@ -40,6 +40,37 @@ class Node < ApplicationRecord
   def self.local_name = ENV['VPN_NODE'].presence || VueScaffold::Replication.settings&.node
   def self.local = (name = local_name) && find_by(name:)
 
+  # a device connected: its handshake within this (WireGuard renews it every
+  # 2 minutes while traffic flows)
+  CONNECTED_WITHIN = 3.minutes
+
+  # { node id => devices connected now }: this app's own node live from
+  # WireGuard (one `wg show dump`, nothing written); the other nodes from the
+  # handshakes their syncs recorded (every NodeSync::STATS_EVERY: a device
+  # stays counted that long longer, never dropping out between two records).
+  # Its own from the database too when WireGuard can't be read.
+  def self.connected_counts(sync: nil)
+    counts = WireguardPeer.where(last_handshake_at: (NodeSync::STATS_EVERY + CONNECTED_WITHIN).ago..).group(:node_id).count
+    if (node = sync&.node || local)
+      live = begin
+        (sync || NodeSync.new(node)).connected_count
+      rescue NodeSync::Error, SystemCallError
+        nil
+      end
+      counts[node.id] = live unless live.nil?
+    end
+    counts
+  end
+
+  # the Exit nodes page's Connected column (Peers: those set up, connected or not)
+  module ScaffoldColumns
+    def node_connected_column(record, _config)
+      @connected_counts ||= Node.connected_counts
+      count = @connected_counts[record.id].to_i
+      { value: count, sort_value: count }
+    end
+  end
+
   def to_label = name
 
   # The grants, plus reading the nodes their own devices' tunnels end on: a
@@ -73,11 +104,12 @@ class Node < ApplicationRecord
     {
       label: 'Exit nodes',
       menu: { name: 'vpn.nodes', parent: 'vpn', label: 'Exit nodes', icon: 'fa-door-open', order: 30 },
-      list: { columns: %i[name enabled endpoint listen_port tunnel_ipv4 tunnel_ipv6 synced_at sync_error wireguard_peers] },
+      list: { columns: %i[name enabled endpoint listen_port tunnel_ipv4 tunnel_ipv6 synced_at sync_error wireguard_peers connected] },
       create: { columns: %i[name description enabled endpoint listen_port ipv4 ipv6 tunnel_ipv4 tunnel_ipv6 dns mtu] },
       columns: {
         name: { description: 'the name the app on that machine runs as: VPN_NODE, then its vue_scaffold replication node name' },
         wireguard_peers: { label: 'Peers' },
+        connected: { label: 'Connected' },
         synced_at: { label: 'Last synced' }
       },
       sorting: { name: :asc }

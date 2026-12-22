@@ -177,6 +177,15 @@ class CreateVPNSchema < ActiveRecord::Migration[8.1]
       t.datetime :last_handshake_at                   # from the node (wg show dump), synced by a skiplock job
       t.bigint :rx_bytes, null: false, default: 0
       t.bigint :tx_bytes, null: false, default: 0
+      # its config as its owner last downloaded it (ConfigReminder): when, a
+      # digest of all but its routes (keys, addresses, endpoint, DNS, MTU),
+      # and its routes (AllowedIPs); a reminder to download it again, once
+      # for each change that leaves the device missing something (the digest
+      # of what it's missing)
+      t.datetime :downloaded_at
+      t.string :downloaded_digest
+      t.string :downloaded_routes, array: true, null: false, default: []
+      t.string :reminded_digest
       t.integer :lock_version, null: false, default: 0
       t.jsonb :__vs_data__, null: false, default: {}  # who created / updated it (VueScaffold::Auditable)
       t.timestamps null: false

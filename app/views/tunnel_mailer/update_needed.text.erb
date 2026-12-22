@@ -1,0 +1,13 @@
+<% if @missing == :never -%>
+Your device "<%= @device %>" is connecting to the <%= @node %> exit node with a VPN config that was not downloaded from this site. It may not reach every server you have access to now.
+<% elsif @missing == :settings -%>
+The <%= @node %> exit node's settings changed since you downloaded the VPN config for your device "<%= @device %>". The config on it may stop working.
+<% else -%>
+You were given access to more servers since you downloaded the VPN config for your device "<%= @device %>". The config on it can't reach them yet<%= ": #{@servers.join(', ')}" if @servers.any? %>.
+<% end -%>
+
+Download it from the Devices screen (the device's Download all), and import it into your WireGuard app, replacing the tunnel named <%= @node %>:
+
+<%= @url %>
+
+You will get this reminder once for each change.

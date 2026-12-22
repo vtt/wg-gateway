@@ -38,7 +38,12 @@
 # It applies only when something changed (a digest of what it would write)
 # or the interface is missing (a reboot), and in full every hour anyway (a
 # flushed firewall comes back). WireGuard's handshakes and traffic are
-# written back every few minutes, only when they changed.
+# written back every STATS_EVERY, only when they changed; a device that has
+# just connected (connected now, not at the minute before: the state file
+# keeps which were) is written at once, every minute, and its owner reminded
+# if its config lacks something (ConfigReminder). A device staying connected
+# writes nothing in between: its traffic changes all the time, and every
+# write is replicated to every node.
 #
 # Commands that need root run with `sudo -n`, each exactly as
 # #privileged_commands lists them: `bin/rails vpn:sudoers` writes the sudo
@@ -107,7 +112,11 @@ class NodeSync
   # sync_error), the job runs again at the next minute anyway
   def run!(now: Time.current)
     apply!(now) if apply_due?(now)
-    record_stats!(now) if stats_due?(now)
+    if stats_due?(now)
+      record_stats!(now)
+    elsif shell.interface?(interface)
+      record_connections!(now)
+    end
     true
   rescue Error, SystemCallError => e
     Rails.logger.error("[NodeSync] #{node.name}: #{e.message}")
@@ -131,15 +140,60 @@ class NodeSync
   # handshakes and traffic from `wg show dump`, written where they changed
   # (update_columns: no audit entry, no lock_version bump; still replicated)
   def record_stats!(now = Time.current)
-    peers = node.wireguard_peers.includes(:wireguard_config).index_by { it.wireguard_config.public_key }
-    shell.run('wg', 'show', interface, 'dump').lines.drop(1).each do |line| # (the first line is the interface)
-      key, _psk, _endpoint, _allowed_ips, handshake, rx, tx = line.chomp.split("\t")
+    peers = node.wireguard_peers.includes(:node, wireguard_config: :configurable).index_by { it.wireguard_config.public_key }
+    entries = dump_entries
+    in_use = []
+    entries.each do |key, handshake, rx, tx|
       peer = peers[key] or next
-      values = { last_handshake_at: handshake.to_i.zero? ? nil : Time.zone.at(handshake.to_i), rx_bytes: rx.to_i, tx_bytes: tx.to_i }
+      values = { last_handshake_at: handshake, rx_bytes: rx, tx_bytes: tx }
+      in_use << peer if handshake && handshake != peer.last_handshake_at # (a new handshake: in use)
       peer.update_columns(values) if values.any? { |column, value| peer[column] != value }
     end
-    save_state(stats_at: now.to_i)
+    save_state(stats_at: now.to_i, connected: connected_keys(entries, now))
+    remind(in_use) # (the ones connected a while too: access granted while they were)
   end
+
+  # every minute between them: the devices that have just connected (now,
+  # not at the last check), their handshake written and their owners
+  # reminded; nothing written for the others
+  def record_connections!(now = Time.current)
+    entries = dump_entries
+    connected = connected_keys(entries, now)
+    new_keys = connected - Array(state['connected'])
+    if new_keys.any?
+      handshakes = entries.to_h { |key, handshake, _rx, _tx| [ key, handshake ] }
+      peers = node.wireguard_peers.joins(:wireguard_config).where(wireguard_configs: { public_key: new_keys })
+                  .includes(:node, wireguard_config: :configurable).to_a
+      peers.each { it.update_columns(last_handshake_at: handshakes[it.wireguard_config.public_key]) }
+      remind(peers)
+    end
+    save_state(connected:)
+  end
+  # the owners of tunnels in use whose copy lacks something (ConfigReminder):
+  # never failing the sync for it
+  def remind(peers)
+    peers.each do |peer|
+      ConfigReminder.connected(peer)
+    rescue StandardError => e
+      Rails.logger.error("[NodeSync] #{node.name}: reminder for #{peer.to_label}: #{e.class}: #{e.message}")
+    end
+  end
+
+  # devices connected now, from WireGuard itself (a handshake within
+  # Node::CONNECTED_WITHIN): one `wg show dump`, nothing written
+  def connected_count(now = Time.current) = connected_keys(dump_entries, now).size
+
+  # WireGuard's peers now: [ public key, last handshake (nil: never), bytes
+  # received, bytes sent ]
+  def dump_entries
+    shell.run('wg', 'show', interface, 'dump').lines.drop(1).map do |line| # (the first line is the interface)
+      key, _psk, _endpoint, _allowed_ips, handshake, rx, tx = line.chomp.split("\t")
+      [ key, handshake.to_i.zero? ? nil : Time.zone.at(handshake.to_i), rx.to_i, tx.to_i ]
+    end
+  end
+
+  # the public keys of those connected (a handshake within Node::CONNECTED_WITHIN)
+  def connected_keys(entries, now) = entries.select { |_, handshake| handshake && handshake >= now - Node::CONNECTED_WITHIN }.map(&:first).sort
 
   # the peers on this node now: their config active, their user or server enabled
   def peers

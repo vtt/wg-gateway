@@ -31,7 +31,8 @@ class WireguardPeer < ApplicationRecord
   validate :addresses
   validate :not_a_nodes_own_config
 
-  def self.vs_untracked_columns = %w[last_handshake_at rx_bytes tx_bytes]
+  # (written by NodeSync and the downloads, skipping callbacks: no audit entry)
+  def self.vs_untracked_columns = %w[last_handshake_at rx_bytes tx_bytes downloaded_at downloaded_digest downloaded_routes reminded_digest]
 
   def self.vs_config
     {
@@ -137,16 +138,50 @@ class WireguardPeer < ApplicationRecord
   end
 
   # its wg-quick config: the device's (or server's) side of the tunnel to node
-  def to_conf
+  def to_conf(routes = self.routes)
+    config = wireguard_config
+    interface, peer = conf_settings
+    peer.insert(3, "AllowedIPs = #{routes.join(', ')}")
+    "# #{config.to_label} via #{node.to_label}\n[Interface]\n#{interface.join("\n")}\n\n[Peer]\n#{peer.join("\n")}\n"
+  end
+
+  # all its config but its routes: [ the [Interface] lines, the [Peer] lines ]
+  def conf_settings
     config = wireguard_config
     interface = [ "PrivateKey = #{config.private_key}", "Address = #{[ ipv4, ipv6 ].compact.map { self.class.cidr(it) }.join(', ')}" ]
     interface << "DNS = #{node.dns.join(', ')}" if config.device? && node.dns.present?
     interface << "MTU = #{node.mtu}" if node.mtu
-    peer = [ "PublicKey = #{node.public_key}", "PresharedKey = #{preshared_key}", "Endpoint = #{node.endpoint_with_port}",
-             "AllowedIPs = #{routes.join(', ')}" ]
+    peer = [ "PublicKey = #{node.public_key}", "PresharedKey = #{preshared_key}", "Endpoint = #{node.endpoint_with_port}" ]
     peer << "PersistentKeepalive = #{config.persistent_keepalive}" if config.persistent_keepalive
-    "# #{config.to_label} via #{node.to_label}\n[Interface]\n#{interface.join("\n")}\n\n[Peer]\n#{peer.join("\n")}\n"
+    [ interface, peer ]
   end
+
+  # ---- its owner's copy (ConfigReminder) ----
+
+  # a digest of all its config but its routes: a change in it (a key, an
+  # address, the endpoint, DNS, MTU) leaves the device's copy not working
+  def settings_digest = Digest::SHA256.hexdigest(conf_settings.flatten.join("\n"))
+
+  # downloaded now, with these routes (the ones in the file sent): the app's
+  # own record, written for its owner (who may only read and download it)
+  def record_download!(routes, now = Time.current)
+    VueScaffold.trusted_write { update_columns(downloaded_at: now, downloaded_digest: settings_digest, downloaded_routes: routes.map(&:to_s)) }
+  end
+
+  # what its owner's copy lacks: :never (none downloaded from this app: an
+  # imported user's), :settings (a key, an address, the endpoint... changed),
+  # else the routes it's missing (access granted since); nil when it has it
+  # all. Routes no longer granted are left in it: the node's rules block
+  # them, the device still works.
+  def missing(routes = self.routes)
+    return :never unless downloaded_at
+    return :settings unless downloaded_digest == settings_digest
+
+    lacking = routes.map(&:to_s) - downloaded_routes
+    lacking.presence
+  end
+
+  def outdated? = !missing.nil?
 
   # wg-quick names the interface after the file: at most 15 of [a-zA-Z0-9_=+.-]
   def conf_filename = "#{node.name}.conf" # (a node's name: at most 15 of [a-z0-9_], Node)

@@ -309,6 +309,17 @@ class DevicesTest < ScaffoldTestCase
     result.body.dig('_panel_', 'components').map { it['column'] }
   end
 
+  test 'Exit nodes: Peers those set up, Connected those with a handshake in the last 3 minutes' do
+    @laptop.wireguard_peers.find_by!(node: @hub1).update_columns(last_handshake_at: 30.seconds.ago)
+    @phone.wireguard_peers.find_by!(node: @hub1).update_columns(last_handshake_at: 10.minutes.ago) # (gone: not connected)
+    sign_in(@admin, PASSWORD)
+    result = scaffold(:get, '/en/admin/nodes')
+    assert_equal 200, result.status, result.body.inspect
+    connected = result.body.dig('_scaffold_', 'items').to_h { [ it['name']['value'], it['connected']['value'] ] }
+    assert_equal({ 'hub1' => 1, 'hub2' => 0 }, connected)
+    assert_equal({ @hub1.id => 1 }, Node.connected_counts, "the dashboard's Exit nodes count the same")
+  end
+
   def names(result)
     assert_equal 200, result.status, result.body.inspect
     result.body.dig('_scaffold_', 'items').map { it['name']['value'] }

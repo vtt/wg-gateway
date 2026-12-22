@@ -204,6 +204,31 @@ class NodeSyncTest < ActiveSupport::TestCase
     assert_equal 0, peer.lock_version, 'stats don\'t bump lock_version (no stale edits for admins)'
   end
 
+  test 'a device that has just connected: written within the minute; one staying connected: only with the stats' do
+    now = Time.current.change(usec: 0)
+    phone = "#{@phone.public_key}\tpsk\t198.51.100.2:4000\t10.10.0.4/32"
+    laptop = "#{@laptop.public_key}\tpsk\t198.51.100.1:4000\t10.10.0.3/32"
+    @shell.dump = "priv\tpub\t51821\toff\n#{laptop}\t#{(now - 60).to_i}\t100\t200\t0\n#{phone}\t0\t0\t0\t0\n"
+    sync.run!(now:) # (stats: the laptop's handshake and traffic, it connected)
+    assert_equal now - 60, peer(@laptop).reload.last_handshake_at
+
+    # a minute on: the phone connects; the laptop's new handshake and traffic wait for the stats
+    @shell.dump = "priv\tpub\t51821\toff\n#{laptop}\t#{(now + 50).to_i}\t900\t900\t0\n#{phone}\t#{(now + 55).to_i}\t10\t20\t0\n"
+    sync.run!(now: now + 60)
+    assert_equal now + 55, peer(@phone).reload.last_handshake_at, 'just connected: written'
+    assert_equal [ 0, 0 ], [ peer(@phone).rx_bytes, peer(@phone).tx_bytes ], '(its traffic with the stats)'
+    assert_equal [ now - 60, 100 ], [ peer(@laptop).reload.last_handshake_at, peer(@laptop).rx_bytes ], 'staying connected: nothing written'
+
+    # another minute: the phone stays connected, nothing new
+    @shell.dump = "priv\tpub\t51821\toff\n#{laptop}\t#{(now + 50).to_i}\t900\t900\t0\n#{phone}\t#{(now + 115).to_i}\t30\t40\t0\n"
+    sync.run!(now: now + 120)
+    assert_equal now + 55, peer(@phone).reload.last_handshake_at
+
+    sync.run!(now: now + NodeSync::STATS_EVERY) # (the stats: everything)
+    assert_equal [ now + 115, 30 ], [ peer(@phone).reload.last_handshake_at, peer(@phone).rx_bytes ]
+    assert_equal [ now + 50, 900 ], [ peer(@laptop).reload.last_handshake_at, peer(@laptop).rx_bytes ]
+  end
+
   test 'a failure is recorded on the node, and the next success clears it' do
     @shell.fail_on = 'iptables-restore'
     refute sync.run!
@@ -239,5 +264,20 @@ class NodeSyncTest < ActiveSupport::TestCase
     yield
   ensure
     old.each { |k, v| ENV[k] = v }
+  end
+
+  test 'connected now: its own node live from WireGuard, the others from their recorded handshakes' do
+    other = Node.create!(name: 'hub9', endpoint: 'hub9.example.org', tunnel_ipv4: '10.90.0.0/24')
+    sync = NodeSync.new(@hub, interface: "wg-test", dir: @dir, shell: @shell)
+    now = Time.current.to_i
+    @shell.dump = ["priv\tpub\t51820\toff", "k1\tpsk\t1.2.3.4:5\t10.1.0.2/32\t#{now - 30}\t1\t2\toff",
+                   "k2\tpsk\t(none)\t10.1.0.3/32\t#{now - 600}\t1\t2\toff", "k3\tpsk\t(none)\t10.1.0.4/32\t0\t0\t0\toff"].join("\n")
+    assert_equal 1, sync.connected_count, 'a handshake 30 s ago; 10 min ago and never: not connected'
+
+    @laptop.wireguard_peers.find_or_create_by!(node: other).update_columns(last_handshake_at: 6.minutes.ago) # (recorded 5 minutes apart: still connected)
+    @laptop.wireguard_peers.find_by!(node: @hub).update_columns(last_handshake_at: 1.minute.ago) # (its own: WireGuard's word, not this)
+    assert_equal({ @hub.id => 1, other.id => 1 }, Node.connected_counts(sync:))
+    @shell.fail_on = 'wg show'
+    assert_equal({ @hub.id => 1, other.id => 1 }, Node.connected_counts(sync:), 'WireGuard unreadable: its own from the database (its handshake recorded a minute ago)')
   end
 end

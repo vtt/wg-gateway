@@ -70,22 +70,26 @@ Rails.application.config.to_prepare do
         end
       end
 
+      # the top: failures to deal with (replicated jobs', the queue's: app/models/app_status.rb)
+      d.failed_jobs area: :main, order: 10, extra: ->(_user) { AppStatus.queue_failures }
       d.table('My tunnels', id: 'my_tunnels', order: 20, refresh: 60, if: signed_in,
-              columns: [ 'Device', 'Exit node', 'Address', 'Last connected', 'Sent', 'Received' ],
+              columns: [ 'Device', 'Exit node', 'Address', 'Last connected', 'Sent', 'Received', 'Config' ],
               empty: 'No devices yet: add one on the Devices screen') do |user|
         WireguardPeer.joins(:wireguard_config).includes(:node, :wireguard_config)
                      .merge(WireguardConfig.devices.where(configurable_id: WireguardConfig.acting(user).id))
                      .order('wireguard_configs.name', 'wireguard_peers.ipv4').map do |peer|
           size = ->(bytes) { bytes.to_i.zero? ? '' : ActiveSupport::NumberHelper.number_to_human_size(bytes) }
           seen = peer.last_handshake_at ? "#{ActionController::Base.helpers.time_ago_in_words(peer.last_handshake_at)} ago" : 'never'
-          [ peer.wireguard_config.name, peer.node.name, peer.ipv4.to_s, seen, size.(peer.rx_bytes), size.(peer.tx_bytes) ]
+          # the copy on the device lacking something (ConfigReminder): download it again
+          config = peer.outdated? ? 'download again' : ''
+          [ peer.wireguard_config.name, peer.node.name, peer.ipv4.to_s, seen, size.(peer.rx_bytes), size.(peer.tx_bytes), config ]
         end
       end
 
       # (the middle, above My access)
-      d.table('Exit nodes', id: 'exit_nodes', order: 35, refresh: 60, admin: true,
+      d.table('Exit nodes', id: 'exit_nodes', order: 35, refresh: 30, admin: true,
               columns: [ 'Node', 'Endpoint', 'Synced', 'Connected', 'Error' ]) do
-        connected = WireguardPeer.where(last_handshake_at: 3.minutes.ago..).group(:node_id).count
+        connected = Node.connected_counts
         Node.order(:name).map do |node|
           synced = node.synced_at ? "#{ActionController::Base.helpers.time_ago_in_words(node.synced_at)} ago" : 'never'
           [ node.enabled ? node.name : "#{node.name} (disabled)", "#{node.endpoint}:#{node.listen_port}", synced, connected[node.id].to_i, node.sync_error ]

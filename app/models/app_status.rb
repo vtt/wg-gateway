@@ -133,6 +133,22 @@ module AppStatus
     ''
   end
 
+  # the job queue's failures not dealt with, for Failed jobs (the gem's
+  # d.failed_jobs, beside its replicated ones), as postgrid's: dead jobs, all
+  # of them until someone re-runs or deletes them, and those failing now (to
+  # run again), [ time, job, state, error ] (skiplock keeps only the
+  # exceptions' classes)
+  def queue_failures
+    exceptions = ->(job) { (job.exception_executions || {}).keys.reject { it == 'activejob_error' }.map { it.delete('[]') }.join(', ') }
+    dead = Skiplock::Job.where.not(expired_at: nil).order(expired_at: :desc).limit(10).map do |job|
+      [ job.expired_at, job.job_class, "dead after #{job.executions} tries", exceptions.call(job) ]
+    end
+    failing = Skiplock::Job.where(finished_at: nil, expired_at: nil).where('executions > 0').order(updated_at: :desc).limit(10).map do |job|
+      [ job.updated_at, job.job_class, "failing, runs again (#{job.executions} tries so far)", exceptions.call(job) ]
+    end
+    dead + failing
+  end
+
   # Home's Background jobs widget, as postgrid's: the queue now: waiting
   # (due, not started) and the oldest of them (a worker stuck or stopped),
   # running, failing (to run again), dead (given up); and today's finished

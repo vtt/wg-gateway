@@ -164,8 +164,10 @@ class WireguardConfig < ApplicationRecord
   def to_zip(user)
     Zip::OutputStream.write_buffer do |zip|
       downloadable_peers(user).each do |peer|
+        routes = peer.routes
         zip.put_next_entry(peer.conf_filename)
-        zip.write(peer.to_conf)
+        zip.write(peer.to_conf(routes))
+        peer.record_download!(routes) if device? # (its owner's copy now: ConfigReminder)
       end
     end.string
   end
