@@ -11,15 +11,16 @@
 #   peers. A peer disabled, expired, or whose user or server is disabled is
 #   left out, so syncconf removes it;
 # - the access list, an nftables table of its own (inet <if>: wg-vpn0 is
-#   vpn_wg_vpn0), replaced whole and atomically by `nft -f`: a set of the
-#   (peer address . destination) pairs granted (Node#access_rules), one rule
-#   each way: a peer's packet to a destination it was granted, and the
-#   replies (no blanket "established" rule: a grant taken away cuts its open
-#   connections too). It runs before iptables' FORWARD (priority filter - 10),
-#   drops everything else to or from the interface, and marks what it lets
-#   through (FORWARD_MARK). A set grows by a pair per grant without making
-#   the batch big: one iptables rule per pair outgrew the netlink message an
-#   unprivileged container may send (sendmsg: Message too long);
+#   vpn_wg_vpn0), replaced whole and atomically by `nft -f`: for each team,
+#   a set of its devices' addresses and one of its destinations
+#   (Node#team_access), and a rule each way: a device's packet to a
+#   destination of a team that holds both, and the replies (no blanket
+#   "established" rule: a grant taken away cuts its open connections too).
+#   It runs before iptables' FORWARD (priority filter - 10), drops
+#   everything else to or from the interface, and marks what it lets through
+#   (FORWARD_MARK). It grows as devices + servers per team, not as their
+#   product: one iptables rule per (device, destination) outgrew the netlink
+#   message an unprivileged container may send (sendmsg: Message too long);
 # - iptables (and ip6tables), in chains of its own, replaced whole and
 #   atomically by `iptables-restore --noflush`, named after the interface
 #   (wg-vpn0: WG-VPN0-FORWARD, ...):
@@ -255,13 +256,15 @@ class NodeSync
   end
 
   # The access list, for nft -f: the table made if missing, then deleted and
-  # made again, in one transaction (a set's elements and the chain replaced
-  # whole). Each pair is a peer's address and a destination it was granted;
-  # no blanket "established" rule: each grant lets its own connections
-  # through, both ways, so a grant taken away cuts the ones still open at
-  # the next sync (their next packet is dropped), not only new ones. ICMP
-  # errors about a connection (RELATED: from a router on the way, e.g. a
-  # path MTU's) carry no data and come back to any peer.
+  # made again, in one transaction (its sets and chain replaced whole). Two
+  # sets per team and family, the team's devices (their addresses here) and
+  # its destinations, and a rule each way: a device in a team's set may reach
+  # a destination in that team's (Node#team_access). No blanket "established"
+  # rule: each team lets its own connections through, both ways, so a grant
+  # taken away cuts the ones still open at the next sync (their next packet
+  # is dropped), not only new ones. ICMP errors about a connection (RELATED:
+  # from a router on the way, e.g. a path MTU's) carry no data and come back
+  # to any peer.
   def nft_rules
     mark = format('0x%08x', FORWARD_MARK)
     accept = "meta mark set meta mark or #{mark} accept"
@@ -270,11 +273,18 @@ class NodeSync
               %(oifname "#{interface}" meta l4proto { icmp, ipv6-icmp } ct state related #{accept}) ]
     families.each do |family|
       ip, type = family == 4 ? %w[ip ipv4_addr] : %w[ip6 ipv6_addr]
-      pairs = access_pairs(family)
-      elements = pairs.any? ? "\n    elements = {\n      #{pairs.map { |source, destination| "#{source} . #{destination}" }.join(",\n      ")}\n    }" : ''
-      sets << "  set allowed#{family} {\n    type #{type} . #{type}; flags interval;#{elements}\n  }"
-      chain << %(iifname "#{interface}" #{ip} saddr . #{ip} daddr @allowed#{family} #{accept}) # the peer's way: it starts them
-      chain << %(oifname "#{interface}" ct state established,related #{ip} daddr . #{ip} saddr @allowed#{family} #{accept}) # the replies
+      team_access.each_with_index do |access, index|
+        sources = access.sources.select { family == 4 ? it.ipv4? : it.ipv6? }.map(&:to_s).sort
+        destinations = widest(access.destinations, family)
+        next if sources.empty? || destinations.empty?
+
+        devices, reached = "t#{index}_devices#{family}", "t#{index}_reached#{family}"
+        sets << nft_set(devices, type, sources)
+        sets << nft_set(reached, type, destinations, interval: true)
+        comment = %(comment "#{access.team.name.gsub(/[^\w .:@-]/, '_')[0, 100]}")
+        chain << %(iifname "#{interface}" #{ip} saddr @#{devices} #{ip} daddr @#{reached} #{accept} #{comment}) # the device's way: it starts them
+        chain << %(oifname "#{interface}" ct state established,related #{ip} daddr @#{devices} #{ip} saddr @#{reached} #{accept} #{comment}) # the replies
+      end
     end
     chain.push(%(iifname "#{interface}" drop), %(oifname "#{interface}" drop))
     <<~NFT
@@ -315,20 +325,26 @@ class NodeSync
 
   private
 
-  def access_rules = @access_rules ||= node.access_rules.sort_by { |peer, _| peer.id }
+  def team_access = @team_access ||= node.team_access
 
-  # [peer address, destination CIDR] for one family, sorted. A destination
-  # inside another of the same peer's (a server's address within another's
-  # network) is left out: the wider one holds it, and an interval set
-  # refuses overlapping elements.
-  def access_pairs(family)
-    access_rules.flat_map do |peer, destinations|
-      source = family == 4 ? peer.ipv4 : peer.ipv6
-      next [] unless source
+  def nft_set(name, type, elements, interval: false)
+    flags = ' flags interval;' if interval
+    "  set #{name} {\n    type #{type};#{flags}\n    elements = {\n      #{elements.join(",\n      ")}\n    }\n  }"
+  end
 
-      networks = destinations.map { IPAddr.new(it) }.select { family == 4 ? it.ipv4? : it.ipv6? }.uniq
-      networks = networks.reject { |inner| networks.any? { |outer| outer != inner && outer.prefix < inner.prefix && outer.include?(inner) } }
-      networks.sort_by { [ it.to_i, it.prefix ] }.map { [ source.to_s, "#{it}/#{it.prefix}" ] }
+  # one family's CIDRs, sorted, those inside another left out: the wider one
+  # holds them, and an interval set refuses overlapping elements. CIDRs are
+  # nested or apart, so after sorting by start (the wider first) one inside
+  # a kept one starts before it ends.
+  def widest(cidrs, family)
+    networks = cidrs.map { IPAddr.new(it) }.select { family == 4 ? it.ipv4? : it.ipv6? }
+                    .sort_by { [ it.to_i, it.prefix ] }
+    last = -1
+    networks.filter_map do |network|
+      next if network.to_i <= last
+
+      last = network.to_range.last.to_i
+      "#{network}/#{network.prefix}"
     end
   end
 

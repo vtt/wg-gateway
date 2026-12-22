@@ -163,8 +163,11 @@ class WireguardConfig < ApplicationRecord
   # those tunnels' .conf files in one zip (the WireGuard apps import it whole)
   def to_zip(user)
     Zip::OutputStream.write_buffer do |zip|
-      downloadable_peers(user).each do |peer|
-        routes = peer.routes
+      peers = downloadable_peers(user)
+      # (a device's: its user's servers loaded once, for every node)
+      by_node = WireguardPeer.device_routes(configurable, peers.map(&:node)) if device?
+      peers.each do |peer|
+        routes = by_node ? by_node[peer.node_id] : peer.routes
         zip.put_next_entry(peer.conf_filename)
         zip.write(peer.to_conf(routes))
         peer.record_download!(routes) if device? # (its owner's copy now: ConfigReminder)

@@ -75,13 +75,16 @@ Rails.application.config.to_prepare do
       d.table('My tunnels', id: 'my_tunnels', order: 20, refresh: 60, if: signed_in,
               columns: [ 'Device', 'Exit node', 'Address', 'Last connected', 'Sent', 'Received', 'Config' ],
               empty: 'No devices yet: add one on the Devices screen') do |user|
-        WireguardPeer.joins(:wireguard_config).includes(:node, :wireguard_config)
-                     .merge(WireguardConfig.devices.where(configurable_id: WireguardConfig.acting(user).id))
-                     .order('wireguard_configs.name', 'wireguard_peers.ipv4').map do |peer|
+        user = WireguardConfig.acting(user)
+        peers = WireguardPeer.joins(:wireguard_config).includes(:node, :wireguard_config)
+                             .merge(WireguardConfig.devices.where(configurable_id: user.id))
+                             .order('wireguard_configs.name', 'wireguard_peers.ipv4').to_a
+        routes = WireguardPeer.device_routes(user, peers.map(&:node)) # (their servers loaded once, not per tunnel)
+        peers.map do |peer|
           size = ->(bytes) { bytes.to_i.zero? ? '' : ActiveSupport::NumberHelper.number_to_human_size(bytes) }
           seen = peer.last_handshake_at ? "#{ActionController::Base.helpers.time_ago_in_words(peer.last_handshake_at)} ago" : 'never'
           # the copy on the device lacking something (ConfigReminder): download it again
-          config = peer.outdated? ? 'download again' : ''
+          config = peer.outdated?(routes[peer.node_id]) ? 'download again' : ''
           [ peer.wireguard_config.name, peer.node.name, peer.ipv4.to_s, seen, size.(peer.rx_bytes), size.(peer.tx_bytes), config ]
         end
       end

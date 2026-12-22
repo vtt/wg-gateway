@@ -71,22 +71,38 @@ class NodeSyncTest < ActiveSupport::TestCase
     refute_includes conf, '# Carol: pc'
   end
 
-  test 'the access list lets each user reach only what was granted, both ways, and drops the rest' do
+  test 'the team sets grant exactly what each user reaches, pair for pair' do
+    assert_equal pairs_by_user, pairs_by_team
+    assert_includes pairs_by_team, [ peer(@laptop).ipv4.to_s, '203.0.113.5/32' ]
+    assert_includes pairs_by_team, [ peer(@phone).ipv4.to_s, '192.168.50.0/24' ], 'the network behind a server'
+    assert_includes pairs_by_team, [ peer(@phone).ipv4.to_s, "#{peer(@nas.wireguard_config).ipv4}/32" ], 'its tunnel address here'
+    assert_includes pairs_by_team, [ peer(@laptop).ipv6.to_s, '2001:db8::5/128' ]
+    assert_not pairs_by_team.any? { |_, destination| destination == '203.0.113.9/32' }, 'granted to no one'
+
+    # and still after grants change: one taken away, one given, a device off, a server in two teams
+    AccessRoute.where(group: @alices).destroy_all
+    AccessRoute.create!(team: @web_team, group: group_of(@bob))
+    @laptop.update!(enabled: false)
+    Team.create!(name: 'also web', servers: [ @web ]).then { AccessRoute.create!(team: it, group: group_of(@alice)) }
+    assert_equal pairs_by_user, pairs_by_team
+    assert_not pairs_by_team.any? { |source, _| source == peer(@laptop).ipv4.to_s }
+  end
+
+  test 'the access list: two sets per team, a rule each way, and the rest dropped' do
     nft = sync.nft_rules
-    laptop4, phone4 = peer(@laptop).ipv4, peer(@phone).ipv4
-    assert_includes nft, "#{laptop4} . 203.0.113.5/32"
-    assert_includes nft, "#{phone4} . #{peer(@nas.wireguard_config).ipv4}/32"
-    assert_includes nft, "#{phone4} . 192.168.50.0/24"
-    refute_includes nft, '203.0.113.9', 'granted to no one'
-    assert_equal 3, nft[/set allowed4 \{.*?\n  \}/m].scan(/^ +[\d.]+ \. /).size
-    assert_includes nft, "#{peer(@laptop).ipv6} . 2001:db8::5/128"
-    # the peer's way, and each grant's replies (the pairs reversed), those alone: no blanket "established" rule
-    assert_includes nft, 'iifname "wg-vpn" ip saddr . ip daddr @allowed4 meta mark set meta mark or 0x56500000 accept'
-    assert_includes nft, 'oifname "wg-vpn" ct state established,related ip daddr . ip saddr @allowed4 meta mark set meta mark or 0x56500000 accept'
-    assert_includes nft, 'oifname "wg-vpn" ct state established,related ip6 daddr . ip6 saddr @allowed6'
+    web = nft.lines.index { it.include?('comment "web"') && it.include?('iifname') }
+    assert web, 'a rule for the team web'
+    set_of = ->(name) { nft[/set #{name} \{.*?\n  \}/m] }
+    devices, reached = nft.lines[web][/saddr @(\S+) ip daddr @(\S+)/, 1], nft.lines[web][/daddr @(\S+) meta/, 1]
+    assert_includes set_of.(devices), peer(@laptop).ipv4.to_s
+    assert_includes set_of.(reached), '203.0.113.5/32'
+    assert_includes set_of.(reached), 'flags interval'
+    # the replies: the team's sets the other way round, no blanket "established" rule
+    assert_includes nft, %(oifname "wg-vpn" ct state established,related ip daddr @#{devices} ip saddr @#{reached} meta mark set meta mark or 0x56500000 accept comment "web")
     refute_match(/^\s*ct state established/, nft)
     assert nft.index('iifname "wg-vpn" drop') > nft.rindex(' accept')
     assert_match(/\Atable inet vpn_wg_vpn \{\}\ndelete table inet vpn_wg_vpn\n/, nft, 'replaced whole')
+    assert_match(/ip6 saddr @t\d+_devices6 ip6 daddr @t\d+_reached6/, nft)
 
     # iptables: what the access list marked, nothing else
     v4 = sync.rules(4)
@@ -96,16 +112,36 @@ class NodeSyncTest < ActiveSupport::TestCase
     refute_includes sync.rules(6), '--dport 53', 'its IPv6 address isn\'t in its dns list'
   end
 
-  test 'a destination inside another of the same peer\'s is left out: the set refuses overlaps' do
+  test 'a destination inside another of the team\'s is left out: the set refuses overlaps' do
     @web_team.servers << Server.create!(name: 'lan', ipv4: '203.0.113.0/24')
-    nft = sync.nft_rules
-    assert_includes nft, "#{peer(@laptop).ipv4} . 203.0.113.0/24"
-    refute_includes nft, "#{peer(@laptop).ipv4} . 203.0.113.5/32"
+    @web_team.servers << Server.create!(name: 'beside', ipv4: '203.0.114.7')
+    assert_equal %w[203.0.113.0/24 203.0.114.7/32], sync.send(:widest, %w[203.0.113.5/32 203.0.113.0/24 203.0.114.7/32 203.0.113.128/25], 4)
+    reached = sync.nft_rules[/set (t\d+_reached4) \{(?:(?!\n  \}).)*203\.0\.113\.0\/24.*?\n  \}/m]
+    assert reached
+    refute_includes reached, '203.0.113.5/32'
   end
 
-  test 'a grant taken away takes its pairs: its open connections are cut too' do
+  test 'a team no device reaches here, or that reaches nothing, has no sets' do
+    Team.create!(name: 'empty', servers: [])
+    Team.create!(name: 'nobody', servers: [ Server.create!(name: 'lonely', ipv4: '198.51.100.77') ])
+    nft = sync.nft_rules
+    refute_includes nft, 'comment "empty"'
+    refute_includes nft, 'comment "nobody"'
+    refute_includes nft, '198.51.100.77'
+  end
+
+  test "a user's routes worked out once for all their tunnels are each tunnel's own" do
+    hub2 = Node.create!(name: 'hub2', endpoint: 'hub2.example.org', tunnel_ipv4: '10.11.0.0/24')
+    peers = @phone.wireguard_peers.reload.includes(:node).to_a
+    assert_equal 2, peers.size
+    shared = WireguardPeer.device_routes(@bob, peers.map(&:node))
+    peers.each { assert_equal it.routes, shared[it.node_id] }
+    assert_includes shared[hub2.id], "#{@nas.wireguard_config.wireguard_peers.find_by!(node: hub2).ipv4}/32", 'its address behind NAT on that node'
+  end
+
+  test 'a grant taken away takes the device out of the team\'s set: its open connections are cut too' do
     AccessRoute.where(group: @alices).destroy_all
-    refute_includes sync.nft_rules, "#{peer(@laptop).ipv4} . "
+    refute_includes sync.nft_rules, peer(@laptop).ipv4.to_s
   end
 
   test 'apply sets the rules before the peers, and runs only commands the sudo rules list' do
@@ -137,7 +173,8 @@ class NodeSyncTest < ActiveSupport::TestCase
     AccessRoute.create!(team: @web_team, group: group_of(@bob))
     assert sync.run!
     assert_includes @shell.commands, [ 'nft', '-f', @dir.join('wg-vpn.nft').to_s ]
-    assert_includes @dir.join('wg-vpn.nft').read, "#{peer(@phone).ipv4} . 203.0.113.5/32"
+    assert_equal pairs_by_user, pairs_by_team
+    assert_includes pairs_by_team, [ peer(@phone).ipv4.to_s, '203.0.113.5/32' ]
   end
 
   test 'a stale address (the subnet changed) is flushed before its own is set; never otherwise' do
@@ -296,6 +333,16 @@ class NodeSyncTest < ActiveSupport::TestCase
   def sync = NodeSync.new(@hub.reload, interface: 'wg-vpn', dir: @dir, shell: @shell)
 
   def peer(config) = config.wireguard_peers.find_by!(node: @hub)
+
+  # [device address, destination] each way of working it out: per user (the
+  # reference) and per team (what the node applies)
+  def pairs_by_user
+    @hub.reload.access_rules.flat_map { |peer, destinations| [ peer.ipv4, peer.ipv6 ].compact.flat_map { |a| destinations.map { [ a.to_s, it ] } } }.to_set
+  end
+
+  def pairs_by_team
+    @hub.reload.team_access.flat_map { |access| access.sources.flat_map { |a| access.destinations.map { [ a.to_s, it ] } } }.to_set
+  end
 
   def user(login) = VueScaffold::User.create!(login:, name: login.capitalize, email: "#{login}@example.invalid")
 

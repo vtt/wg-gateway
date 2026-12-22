@@ -130,11 +130,18 @@ class WireguardPeer < ApplicationRecord
   # now; a server its node's tunnel subnets (the users' traffic comes back)
   def routes
     if wireguard_config.device?
-      Server.accessible_by(wireguard_config.configurable).includes(wireguard_config: :wireguard_peers)
-            .flat_map { it.destinations_on(node) }.uniq
+      self.class.device_routes(wireguard_config.configurable, [ node ])[node.id]
     else
       [ node.tunnel_ipv4, node.tunnel_ipv6 ].compact.map { self.class.cidr(it) }
     end
+  end
+
+  # a user's devices' routes on each of nodes, { node id => CIDRs }: the
+  # servers they reach loaded once (the same for every device of theirs;
+  # only their addresses behind NAT differ by node)
+  def self.device_routes(user, nodes)
+    servers = Server.accessible_by(user).includes(wireguard_config: :wireguard_peers).to_a
+    nodes.uniq.to_h { |node| [ node.id, servers.flat_map { it.destinations_on(node) }.uniq ] }
   end
 
   # its wg-quick config: the device's (or server's) side of the tunnel to node
@@ -173,15 +180,15 @@ class WireguardPeer < ApplicationRecord
   # else the routes it's missing (access granted since); nil when it has it
   # all. Routes no longer granted are left in it: the node's rules block
   # them, the device still works.
-  def missing(routes = self.routes)
+  def missing(routes = nil)
     return :never unless downloaded_at
     return :settings unless downloaded_digest == settings_digest
 
-    lacking = routes.map(&:to_s) - downloaded_routes
+    lacking = (routes || self.routes).map(&:to_s) - downloaded_routes
     lacking.presence
   end
 
-  def outdated? = !missing.nil?
+  def outdated?(routes = nil) = !missing(routes).nil?
 
   # wg-quick names the interface after the file: at most 15 of [a-zA-Z0-9_=+.-]
   def conf_filename = "#{node.name}.conf" # (a node's name: at most 15 of [a-z0-9_], Node)
