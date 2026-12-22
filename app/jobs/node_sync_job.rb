@@ -20,6 +20,7 @@ class NodeSyncJob < ApplicationJob
 
   def perform
     node = Node.local or return
+    node.claim! # (found by its name: this machine's from now on, so it may be renamed)
     connection = ActiveRecord::Base.connection
     return unless connection.select_value("SELECT pg_try_advisory_lock(#{LOCK})") # (one is running: it sees this change too, or the next minute's does)
 

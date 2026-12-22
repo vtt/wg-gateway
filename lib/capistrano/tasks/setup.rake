@@ -82,8 +82,8 @@ namespace :setup do
     [ "#{ip} link add vpn-probe0 type wireguard", "#{ip} link del vpn-probe0", "#{sudo_path('ufw') || '/usr/sbin/ufw'} status" ]
   end
 
-  # this server's exit node name, the app's VPN_NODE: vpn: { name: }, else
-  # vs_node: (replication's node name, which may differ from it)
+  # this server's exit node name when the deploy first makes it: vpn: {
+  # name: }, else vs_node: (the app's to change afterwards)
   def vpn_node_name(server)
     vpn = server.properties.fetch(:vpn) || {}
     name = (vpn[:name] || vpn['name'] || server.properties.fetch(:vs_node)).to_s
@@ -91,8 +91,19 @@ namespace :setup do
     name
   end
 
+  # the machine's own key, the app's VPN_NODE: its node is found by it (the
+  # node's instance), never by its name, so the node may be renamed in the
+  # app. vs_node: (replication's node name), else vpn: { name: } for a
+  # server without one; keep it as it is once deployed
+  def vpn_instance(server)
+    vpn = server.properties.fetch(:vpn) || {}
+    key = (server.properties.fetch(:vs_node) || vpn[:name] || vpn['name']).to_s
+    abort("#{server.hostname}: no exit node key: vs_node: or vpn: { name: } on its server line (config/deploy/#{fetch :stage}.rb)") if key.empty?
+    key
+  end
+
   # what the app reads to find its node, interface and files (config/initializers/vpn.rb)
-  def vpn_env(server) = { 'VPN_NODE' => vpn_node_name(server), 'VPN_INTERFACE' => fetch(:vpn_interface), 'VPN_DIR' => fetch(:vpn_dir) }
+  def vpn_env(server) = { 'VPN_NODE' => vpn_instance(server), 'VPN_INTERFACE' => fetch(:vpn_interface), 'VPN_DIR' => fetch(:vpn_dir) }
 
   # PostgreSQL's own apt repository (already there in any form: left as it is)
   def pgdg_repository!

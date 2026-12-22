@@ -90,18 +90,27 @@ namespace :vpn do
     end
   end
 
-  desc "Each server's exit node in the app, from its vpn: settings (made once; the app's to change after)"
+  desc "Each server's exit node in the app, from its vpn: settings (made once; the app's to change after, its name too)"
   task :node do
     on roles(:app) do |server|
       settings = vpn_node_settings(server)
       next warn("#{server.hostname}: no vpn: settings (config/deploy/#{fetch :stage}.rb): add its exit node in the app (VPN → Exit nodes)") if settings.empty?
       allowed = %i[name endpoint port ipv4 ipv6 tunnel_ipv4 tunnel_ipv6 dns mtu description]
       abort "#{server.hostname}: vpn: #{(settings.keys - allowed).join(', ')}? (#{allowed.join(', ')})" if (settings.keys - allowed).any?
-      attributes = settings.except(:name, :port).merge(name: vpn_node_name(server), listen_port: vpn_port(server))
+      attributes = settings.except(:name, :port).merge(name: vpn_node_name(server), listen_port: vpn_port(server), instance: vpn_instance(server))
+      # This machine's node is the one it runs as (instance), whatever its
+      # name now. None yet: one not claimed by another machine with the
+      # deploy's name, endpoint or subnet is this machine's (made by an
+      # earlier deploy or in the app), and is claimed; none of those: made.
       script = <<~RUBY
         attributes = JSON.parse(ENV.fetch('VPN_NODE_ATTRIBUTES'))
-        if Node.exists?(name: attributes['name'])
-          puts "exists"
+        if (node = Node.find_by(instance: attributes['instance']))
+          puts "exists: \#{node.name}"
+        elsif (node = Node.where(instance: nil).merge(Node.where(name: attributes['name']).or(Node.where(endpoint: attributes['endpoint'], listen_port: attributes['listen_port']))
+                                                          .or(Node.overlapping(attributes['tunnel_ipv4'] || attributes['tunnel_ipv6']))).first)
+          node.claim!(attributes['instance'])
+          NodeSyncJob.request
+          puts "claimed: \#{node.name}"
         else
           node = Node.create!(attributes)
           NodeSyncJob.request
@@ -111,7 +120,7 @@ namespace :vpn do
       within current_path do
         with({ rails_env: fetch(:stage), vpn_node_attributes: attributes.to_json }.merge(vpn_env(server))) do
           result = capture(:bundle, :exec, :rails, :runner, Shellwords.escape(script)).lines.last.to_s.strip
-          info "#{server.hostname}: exit node #{attributes[:name]} #{result}"
+          info "#{server.hostname}: exit node (runs as #{attributes[:instance]}) #{result}"
         end
       end
     end
@@ -130,7 +139,7 @@ namespace :vpn do
         end
       end
       commands = rules.lines.filter_map { |line| line[/NOPASSWD:\s*(.+)$/, 1]&.strip }
-      next warn("#{server.hostname}: no sudo rules for NodeSync: the app has no exit node #{vpn_node_name(server)} yet (vpn: in config/deploy/#{fetch :stage}.rb, or VPN → Exit nodes; then cap #{fetch :stage} vpn:sudoers)") if commands.empty?
+      next warn("#{server.hostname}: no sudo rules for NodeSync: the app has no exit node running as #{vpn_instance(server)} yet (vpn: in config/deploy/#{fetch :stage}.rb, or VPN → Exit nodes; then cap #{fetch :stage} vpn:sudoers)") if commands.empty?
       sudoers!(server, "#{server.user}-#{fetch :stage}-nodesync", commands)
     end
   end

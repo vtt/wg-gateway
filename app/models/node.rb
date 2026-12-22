@@ -24,6 +24,7 @@ class Node < ApplicationRecord
   # such a tunnel, whatever the letters' case)
   WINDOWS_RESERVED = %w[con prn aux nul] + (1..9).flat_map { [ "com#{it}", "lpt#{it}" ] }
   validates :name, exclusion: { in: WINDOWS_RESERVED, message: 'is a name Windows keeps for a device: its WireGuard refuses the tunnel' }
+  validates :instance, uniqueness: true, allow_nil: true # (one node per machine)
   validates :endpoint, presence: true
   validates :listen_port, numericality: { only_integer: true, in: 1..65_535 }
   validates :mtu, numericality: { only_integer: true, in: 1280..9000 }, allow_nil: true
@@ -34,11 +35,27 @@ class Node < ApplicationRecord
 
   def self.vs_untracked_columns = %w[synced_at sync_error]
 
-  # the node this app instance runs on: VPN_NODE (the deploy sets it: vpn: {
-  # name: }), else its replication node name (config/replication.yml node:);
-  # nil on an instance that runs on no node
+  # The node this app instance runs on, found by the machine's own key, not
+  # its name (which admins may change): VPN_NODE (the deploy sets it: the
+  # server's vs_node), else its replication node name (config/replication.yml
+  # node:); nil on an instance that runs on no node. A node not yet claimed
+  # by a machine (instance: none: made in the app, or before instances) is
+  # found by its name, and claimed by its first sync (claim!), so it may be
+  # renamed afterwards.
   def self.local_name = ENV['VPN_NODE'].presence || VueScaffold::Replication.settings&.node
-  def self.local = (name = local_name) && find_by(name:)
+  def self.local
+    key = local_name or return
+    find_by(instance: key) || where(instance: nil).find_by(name: key)
+  end
+
+  # this machine's node from now on, whatever it's renamed to (the machine's
+  # own write, from its sync or its deploy)
+  def claim!(key = self.class.local_name)
+    return self if instance == key || key.blank?
+
+    VueScaffold.trusted_write { update_columns(instance: key) }
+    self
+  end
 
   # a device connected: its handshake within this (WireGuard renews it every
   # 2 minutes while traffic flows)
@@ -106,8 +123,10 @@ class Node < ApplicationRecord
       menu: { name: 'vpn.nodes', parent: 'vpn', label: 'Exit nodes', icon: 'fa-door-open', order: 30 },
       list: { columns: %i[name enabled endpoint listen_port tunnel_ipv4 tunnel_ipv6 synced_at sync_error wireguard_peers connected] },
       create: { columns: %i[name description enabled endpoint listen_port ipv4 ipv6 tunnel_ipv4 tunnel_ipv6 dns mtu] },
+      show: { columns: %i[name instance description enabled endpoint listen_port ipv4 ipv6 tunnel_ipv4 tunnel_ipv6 dns mtu synced_at sync_error wireguard_peers connected] },
       columns: {
-        name: { description: 'the name the app on that machine runs as: VPN_NODE, then its vue_scaffold replication node name' },
+        name: { description: 'its tunnel\'s name on devices (their .conf files): rename it freely; the machine finds its node by its own key (Runs as)' },
+        instance: { label: 'Runs as', description: 'the machine it runs on: the key its app runs as (VPN_NODE, the deploy\'s vs_node); set by its deploy or first sync' },
         wireguard_peers: { label: 'Peers' },
         connected: { label: 'Connected' },
         synced_at: { label: 'Last synced' }

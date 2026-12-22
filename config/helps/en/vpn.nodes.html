@@ -21,7 +21,8 @@ target: Node
 
 <h3>The settings</h3>
 <ul>
-<li><strong>Name</strong>: lowercase letters, digits and <code>_</code>, at most 15, as WireGuard needs for an interface name on every platform. Windows' reserved names (<code>con</code>, <code>aux</code>, <code>com1</code>…) are refused. It must match the name the app on that machine runs as. Renaming it renames the tunnel on devices only once they download again.</li>
+<li><strong>Name</strong>: lowercase letters, digits and <code>_</code>, at most 15, as WireGuard needs for an interface name on every platform. Windows' reserved names (<code>con</code>, <code>aux</code>, <code>com1</code>…) are refused. Rename it freely: the machine finds its node by its own key, shown as <strong>Runs as</strong>, not by its name. Renaming it renames the tunnel on devices only once they download again.</li>
+<li><strong>Runs as</strong> (on its <strong>Show</strong>): the machine the node runs on, set when the node is deployed or first syncs. It doesn't change.</li>
 <li><strong>IPv4</strong> and <strong>IPv6</strong>: the node's public addresses: what servers see VPN users' connections come from, and allow in their firewalls.</li>
 <li><strong>Tunnel IPv4</strong> and <strong>Tunnel IPv6</strong>: give each node its own subnet, such as <code>10.100.0.0/16</code>, <code>10.101.0.0/16</code>, <code>10.102.0.0/16</code>. They can't overlap one another, a server's address or networks, or the replication network. They can't change while the node has peers.</li>
 <li><strong>DNS</strong>: DNS servers set on devices while connected through this node; empty to leave the devices' own.</li>

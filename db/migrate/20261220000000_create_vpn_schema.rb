@@ -96,6 +96,7 @@ class CreateVPNSchema < ActiveRecord::Migration[8.1]
 
     create_table :nodes, id: :uuid, default: -> { uuidv7 } do |t|
       t.string :name, null: false
+      t.string :instance                                  # the machine it runs on: the key its app runs as (VPN_NODE: the deploy's vs_node), set once; so the name can change
       t.string :description
       t.boolean :enabled, null: false, default: true
       t.string :endpoint, null: false                     # host name or address the peers dial (Endpoint = endpoint:listen_port)
@@ -126,6 +127,7 @@ class CreateVPNSchema < ActiveRecord::Migration[8.1]
       t.check_constraint 'tunnel_ipv4 IS NOT NULL OR tunnel_ipv6 IS NOT NULL', name: 'nodes_tunnel_present'
     end
     add_index :nodes, :name, unique: true
+    add_index :nodes, :instance, unique: true # (one node per machine)
     add_index :nodes, %i[endpoint listen_port], unique: true
     add_index :nodes, :enabled
     add_index :nodes, :created_at

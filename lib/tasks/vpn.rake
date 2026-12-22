@@ -1,7 +1,7 @@
 namespace :vpn do
   desc "Print the sudo rules this exit node's sync needs (sudo-rs: exact commands, no wildcards). USER=deploy by default"
   task sudoers: :environment do
-    node = Node.local or abort "This instance runs on no node: set VPN_NODE (or replication's node name) to a node's name"
+    node = Node.local or abort "This instance runs on no node: set VPN_NODE (or replication's node name) to the key its node runs as, or to a node's name not yet claimed"
     user = ENV.fetch('USER', 'deploy')
     commands = NodeSync.new(node).privileged_commands.map do |command|
       next command.join(' ') if command.first.start_with?('/') # (the route helper: installed there, root-owned)

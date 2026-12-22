@@ -250,6 +250,37 @@ class NodeSyncTest < ActiveSupport::TestCase
     end
   end
 
+  test 'a machine finds its node by its own key, so the node may be renamed' do
+    with_env('VPN_NODE' => 'hub1') do
+      assert_nil @hub.instance
+      assert_equal @hub, Node.local # (not claimed yet: by its name)
+
+      @hub.claim!
+      assert_equal 'hub1', @hub.reload.instance
+      VueScaffold.trusted_write { @hub.update!(name: 'helsinki') }
+      assert_equal @hub, Node.local # (renamed: still this machine's)
+    end
+    with_env('VPN_NODE' => 'node1') do
+      assert_nil Node.local # (another machine: not this node, by name or key)
+    end
+    # a node claimed by one machine isn't found by its name from another
+    with_env('VPN_NODE' => 'helsinki') { assert_nil Node.local }
+  end
+
+  test "the job claims the node it found by its name" do
+    with_env('VPN_NODE' => 'hub1') do
+      original = NodeSync.method(:new)
+      NodeSync.define_singleton_method(:new) { |*| Struct.new(:run!).new(true) } # (no WireGuard here)
+      begin
+        NodeSyncJob.perform_now
+      ensure
+        NodeSync.singleton_class.send(:remove_method, :new)
+      end
+      assert_equal original, NodeSync.method(:new)
+      assert_equal 'hub1', @hub.reload.instance
+    end
+  end
+
   private
 
   def sync = NodeSync.new(@hub.reload, interface: 'wg-vpn', dir: @dir, shell: @shell)

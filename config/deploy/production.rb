@@ -1,14 +1,17 @@
-server '135.181.179.236', port: 2200, user: 'vpn', roles: %i[app db web], vs_node: 'node1', mesh: '10.77.0.1', vpn: { name: 'helsinki', endpoint: '135.181.179.236', port: 55001, tunnel_ipv4: '10.102.0.0/16', ipv4: '135.181.179.236', dns: %w[1.1.1.1] }
+server '135.181.179.236', port: 2200, user: 'vpn', roles: %i[app db web], vs_node: 'node1', mesh: '10.77.0.1', vpn: { name: 'helsinki001', endpoint: '135.181.179.236', port: 55001, tunnel_ipv4: '10.102.0.0/16', ipv4: '135.181.179.236', dns: %w[1.1.1.1] }
 # The exit nodes, one line each (a brand new Debian or Ubuntu server; user: a
 # sudo user there, its password asked once a run):
 #
-#   vs_node:  its replication node name (the exit node's too, without a name:)
+#   vs_node:  its replication node name, and the machine's own key: the app
+#             runs as it (VPN_NODE) and finds its exit node by it, whatever
+#             the node is named (keep it once deployed)
 #   mesh:     its address on the replication mesh (wg0, 10.77.0.0/24); leave
 #             vs_node's mesh out on a single server: replication stays off
 #   vpn:      the exit node made in the app the first time (VPN → Exit nodes;
 #             changed there afterwards, never by the deploy):
-#               name         the exit node's name (the app runs as it:
-#                            VPN_NODE; the devices' .conf files are named
+#               name         the exit node's name when first made (rename
+#                            it in the app freely afterwards: this line
+#                            needn't follow); the devices' .conf files are named
 #                            after it, so at most 15 of a-z, 0-9, _:
 #                            wg-quick's interface name; not con, prn, aux,
 #                            nul, com1-9, lpt1-9: Windows refuses those);

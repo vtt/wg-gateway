@@ -109,7 +109,7 @@ VPN_NODE=hub1 VPN_INTERFACE=wg-vpn0 bin/rails server
 
 | Variable | Default | |
 | --- | --- | --- |
-| `VPN_NODE` | the replication node name | the exit node this instance runs as |
+| `VPN_NODE` | the replication node name | the machine's key: its exit node is the one it claimed (Runs as), else the one of that name, claimed at its first sync; the node may be renamed afterwards (the deploy sets it to `vs_node`) |
 | `VPN_INTERFACE` | `wg-vpn` | its WireGuard interface (not the replication mesh's `wg0`) |
 | `VPN_DIR` | `storage/wireguard` | where its config and rules are written (private keys: the app's user only) |
 | `VPN_MAX_DEVICES` | `10` | devices per user |
