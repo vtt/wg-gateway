@@ -109,12 +109,15 @@ Rails.application.config.to_prepare do
       d.replication area: :left, order: 30
       d.sign_ins area: :left, order: 40
       # each table's size, the biggest first (the gem's, as postgrid's)
-      d.database area: :right, tables: 25
+      d.database area: :right, limit: :none # (every table)
     end
 
     # `User` as a short name for VueScaffold::User in the app's code
     # (associations still say class_name: 'VueScaffold::User'); see the
     # README's "Integrating an app with existing users".
     # config.alias_user = 'User'
+    # Short names for the gem's models, for the rails console only: the app's
+    # code always says VueScaffold::User, VueScaffold::Group...
+    config.aliases = { 'User' => :user, 'Group' => :group, 'Permission' => :permission, 'Membership' => :membership, 'Audit' => :audit }
   end
 end
