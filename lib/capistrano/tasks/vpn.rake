@@ -145,24 +145,16 @@ namespace :vpn do
     end
   end
 
-  # The last step: each node syncs now, with its rules in place. Skiplock
-  # registers its crons (NodeSyncJob's every minute) once, as puma boots, and
-  # gives up silently when it can't: a new copy boots before it has joined,
-  # its database refusing the writes. Missing there: puma restarted, which
-  # registers them; otherwise a sync is requested.
-  desc "Each exit node syncs now (puma restarted where skiplock's crons are missing: its sync every minute)"
+  # The last step: each node syncs now, with its rules in place (its sync
+  # every minute is skiplock's cron: on a new copy, vue_scaffold's join
+  # makes sure it's scheduled)
+  desc 'Each exit node syncs now'
   task :sync do
     on roles(:app) do |server|
-      script = "puts Skiplock::Job.where(job_class: 'NodeSyncJob').where.not(cron: nil).exists? ? (NodeSyncJob.request; 'requested') : 'no cron'"
-      result = within(current_path) do
-        with({ rails_env: fetch(:stage) }.merge(vpn_env(server))) { capture(:bundle, :exec, :rails, :runner, Shellwords.escape(script)).lines.last.to_s.strip }
+      within(current_path) do
+        with({ rails_env: fetch(:stage) }.merge(vpn_env(server))) { execute :bundle, :exec, :rails, :runner, Shellwords.escape('NodeSyncJob.request') }
       end
-      if result == 'no cron'
-        execute :sudo, "service puma-#{fetch :stage} restart"
-        info "#{server.hostname}: puma restarted: skiplock's crons weren't registered (it booted before the node joined)"
-      else
-        info "#{server.hostname}: sync #{result}"
-      end
+      info "#{server.hostname}: sync requested"
     end
   end
 

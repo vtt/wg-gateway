@@ -11,7 +11,7 @@ gem 'bcrypt', '~> 3.1.7'
 gem 'exception_notification'
 gem 'base32'
 gem 'redis'
-gem 'skiplock', '~> 1.1'
+gem 'skiplock', '~> 1.2'
 # a device's tunnels in one download (WireguardConfigsController)
 gem 'rubyzip', '~> 3.0', require: 'zip'
 gem 'vue_scaffold', git: 'git@github.com:vtt/vue_scaffold.git', branch: 'main' # dev: bundle config set --local local.vue_scaffold ../vue_scaffold

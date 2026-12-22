@@ -33,6 +33,10 @@ namespace :setup do
     (number.to_i * factor).to_s
   end
 
+  # an sso.yml with no provider: none, or only comments (the example as the
+  # deploy writes it)
+  def sso_unset?(text) = text.nil? || text.lines.all? { |line| line.strip.empty? || line.lstrip.start_with?('#') }
+
   # a file on the server as text, with its last newline; nil when it isn't there
   def remote_text(path)
     return nil unless test("[ -f #{path} ]")
@@ -417,13 +421,28 @@ namespace :setup do
         upload!(StringIO.new(commented), "#{shared}/config/replication.yml")
         execute :chmod, '600', "#{shared}/config/replication.yml"
       end
-      # sso.yml (each server its own providers): the example, commented out
-      # (no single sign-on until its providers are filled in; a restart
-      # takes a change)
-      unless test("[ -f #{shared}/config/sso.yml ]")
-        commented = File.read('config/sso.yml.example').lines.map { |line| line.start_with?('#') ? line : "# #{line}" }.join
-        upload!(StringIO.new(commented), "#{shared}/config/sso.yml")
-        execute :chmod, '600', "#{shared}/config/sso.yml"
+      # sso.yml (each server its own providers): on a server with none, or
+      # only the commented-out example, another server's of the stage that
+      # has providers (a new node: the same providers; its redirect URI is
+      # %{host}, its secrets the credentials every node shares); a server's
+      # own providers never touched. None anywhere: the example, commented
+      # out (no single sign-on until filled in; a restart takes a change)
+      sso = "#{shared}/config/sso.yml"
+      if sso_unset?(remote_text(sso))
+        source = nil
+        (roles(:app) - [ server ]).each do |other|
+          break if source
+          VueScaffold::CapistranoNodes.on([ other ]) { text = remote_text(sso); source = [ other, text ] unless sso_unset?(text) } # (a nested connection, as the gem makes them)
+        end
+        if source
+          upload!(StringIO.new(source.last), sso)
+          execute :chmod, '600', sso
+          info "#{server.hostname}: config/sso.yml copied from #{source.first.hostname} (its providers)"
+        elsif !test("[ -f #{sso} ]")
+          commented = File.read('config/sso.yml.example').lines.map { |line| line.start_with?('#') ? line : "# #{line}" }.join
+          upload!(StringIO.new(commented), sso)
+          execute :chmod, '600', sso
+        end
       end
       # skiplock.yml (each server its own): the example as it is (workers: 0,
       # its jobs run inside puma)

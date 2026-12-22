@@ -77,7 +77,7 @@ after 'deploy:updated', 'vite:build' # (bundled by then: vue_scaffold's client f
 after 'deploy:migrate', 'setup:seed'
 after 'deploy:finishing', 'puma:restart'
 before 'puma:restart', 'vpn:sudoers' # (an existing node's rules before the new release syncs: a command it adds, nft's say)
-after 'deploy:finished', 'vpn:node' # (after replication's join: a new copy writes once it has joined)
+after 'replication:nodes:join', 'vpn:node' # (a new copy writes once it has joined: vue_scaffold's hook for first writes)
 after 'vpn:node', :vpn_sudoers_again do # (a new node's: its exit node exists only now; once more, a Rake task runs once otherwise)
   Rake::Task['vpn:sudoers'].reenable
   invoke 'vpn:sudoers'

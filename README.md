@@ -146,7 +146,9 @@ cap production deploy     # VPN_REPO_URL=... to deploy from another repository
 
 The first deploy asks for the database settings, uploads
 `config/master.key`, and writes `config/sso.yml` commented out (fill in its
-providers in `shared/config/sso.yml`, then restart); it creates the exit node from `vpn:` once (change it in
+providers in `shared/config/sso.yml`, then restart; a node added later gets
+a copy of another node's, once: a server's own providers are never
+replaced); it creates the exit node from `vpn:` once (change it in
 the app afterwards), installs NodeSync's sudo rules, and runs puma and the
 replicator as systemd services behind nginx (a self-signed certificate until
 you replace it). Open TCP 80 and 443 and the node's UDP port in your
