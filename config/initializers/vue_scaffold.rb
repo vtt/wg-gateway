@@ -41,6 +41,10 @@ Rails.application.config.to_prepare do
     #   client_secret: Rails.application.credentials.dig(:sso, :client_secret))
     # config.sso_email_claim = 'email' # the claim that matches users
     # config.sso_signup = false        # create users for unknown emails
+    # A first single sign-on links the one enabled user with that email (the
+    # users are made ahead: imported, or by an admin; never by signing in),
+    # unless a provider in config/sso.yml sets its own link_email
+    config.sso_link_email = 'email'
 
     # Origins besides this site allowed to make POST/PUT/DELETE requests.
     # config.allowed_origins = [ 'https://admin.example.com' ]

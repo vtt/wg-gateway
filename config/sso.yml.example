@@ -23,10 +23,19 @@ microsoft: # an Entra ID tenant (Office 365)
   scope: openid email profile
   redirect_uri: https://%{host}/admin/sessions/authorize
   link_email: email
+  # Entra ID sends no email_verified, so its email is used only when
+  # accepted: safe with the issuer naming your tenant (no other tenant's
+  # tokens are taken), its addresses set by your own admins. A user with no
+  # mailbox has no email claim: their sign-in name (UPN) instead.
+  accept_unverified_email: true
+  email_claim: [email, preferred_username]
   label: Microsoft
 identity: # any OpenID Connect provider
   issuer: https://identity.example.org
   client_id: <%= Rails.application.credentials.dig(:sso, :identity, :client_id) %>
   client_secret: <%= Rails.application.credentials.dig(:sso, :identity, :client_secret) %>
   redirect_uri: https://%{host}/admin/sessions/authorize
+  link_email: email # (the app's default too: config/initializers/vue_scaffold.rb)
+  # a provider that sends no email_verified: its email used only when accepted
+  # accept_unverified_email: true
   label: Single sign-on
