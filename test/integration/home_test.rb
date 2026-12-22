@@ -29,8 +29,11 @@ class HomeTest < ScaffoldTestCase
     widgets = dashboard(@john)
     assert_equal %w[my_tunnels my_access], widgets.map { it[:id] }, "My access last, at its full height"
     assert_equal 'none', widgets.find { it[:id] == 'my_access' }[:max_height], 'never capped'
-    assert_equal %w[my_tunnels failed_jobs exit_nodes my_access], dashboard(@admin).select { it[:area].to_s == 'main' }.map { it[:id].to_s }, 'exit nodes above My access'
+    assert_equal %w[my_tunnels exit_nodes my_access], dashboard(@admin).select { it[:area].to_s == 'main' }.map { it[:id].to_s }, 'exit nodes above My access'
     assert_equal 'Version', dashboard(@admin).find { it[:id].to_s == 'version' }[:title]
+    assert_equal %w[version services background_jobs replication sign_ins], dashboard(@admin).select { it[:area].to_s == 'left' }.map { it[:id].to_s }, 'Services, Background jobs, Replication and Sign-ins below Version'
+    assert_equal %w[Waiting Oldest\ waiting Running Failing\ now Dead Processed\ today], widget(dashboard(@admin), 'background_jobs').keys
+    assert_empty dashboard(@admin).select { it[:area].to_s == 'right' }, 'no right column'
     assert_equal [ [ 'web', 'portal', '203.0.113.5' ] ], widget(widgets, 'my_access')
     assert_equal [ [ 'phone', 'hub1', '10.10.0.2', 'never', '', '' ] ], widget(widgets, 'my_tunnels')
 

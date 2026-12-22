@@ -93,10 +93,14 @@ Rails.application.config.to_prepare do
       end
       # the release, Puma's workers and memory (app/models/app_status.rb)
       d.values('Version', id: 'version', area: :left, order: 20, refresh: 60, admin: true) { AppStatus.values }
+      # each service running or not, its version (app/models/app_status.rb, as postgrid's)
+      d.html('Services', id: 'services', area: :left, order: 22, refresh: 60, admin: true) { AppStatus.services }
+      # the queue now (app/models/app_status.rb, as postgrid's)
+      d.values('Background jobs', id: 'background_jobs', area: :left, order: 25, refresh: 30, admin: true) { AppStatus.background_jobs }
 
-      d.replication area: :right, order: 10
-      d.sign_ins area: :right, order: 20
-      d.failed_jobs order: 30
+      # (the left, below Version)
+      d.replication area: :left, order: 30
+      d.sign_ins area: :left, order: 40
     end
 
     # `User` as a short name for VueScaffold::User in the app's code
