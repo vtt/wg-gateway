@@ -51,6 +51,22 @@ namespace :setup do
 
   def service_commands(units_actions) = units_actions.flat_map { |unit, actions| actions.map { |action| "/usr/sbin/service #{unit} #{action}" } }
 
+  # a command's full path as sudo finds it (its secure_path's order: ip is
+  # /usr/sbin/ip on some systems, /usr/bin/ip on others); nil when not there
+  SUDO_PATH = '/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin'
+  def sudo_path(name)
+    path = capture("PATH=#{SUDO_PATH} command -v #{name}", raise_on_non_zero_exit: false).strip
+    path.empty? ? nil : path
+  end
+
+  # the checks every deploy makes as root, password-less (only a change asks
+  # for the password): the kernel's WireGuard (an interface made and removed),
+  # and ufw's state
+  def check_commands
+    ip = sudo_path('ip') || '/usr/sbin/ip'
+    [ "#{ip} link add vpn-probe0 type wireguard", "#{ip} link del vpn-probe0", "#{sudo_path('ufw') || '/usr/sbin/ufw'} status" ]
+  end
+
   # this server's exit node name, the app's VPN_NODE: vpn: { name: }, else
   # vs_node: (replication's node name, which may differ from it)
   def vpn_node_name(server)
@@ -271,7 +287,7 @@ namespace :setup do
         'nginx' => %w[reload],
         "puma-#{fetch :stage}" => %w[start stop restart],
         fetch(:vs_replicate_service, "vs-replicate-#{fetch :stage}") => %w[start stop restart]
-      ))
+      ) + check_commands)
       # Ruby for login shells (consoles); the units name it in full
       root_file!('/etc/profile.d/rubies.sh', "# Ruby for login shells (/opt/rubies/current: cap ruby:install)\nexport PATH=#{fetch :ruby_bin}:$PATH\n")
       # Node.js (vite build), NodeSource's repository for :node_version

@@ -54,8 +54,11 @@ namespace :vpn do
         end
         abort "#{server.hostname}: wg isn't there after installing wireguard-tools" unless test('command -v wg')
       end
-      # the kernel's WireGuard (Linux 5.6 on; a container: its host's): an interface made and removed
-      unless test(:sudo, *VueScaffold::CapistranoSudo.args('ip link add vpn-probe0 type wireguard && ip link del vpn-probe0'))
+      # the kernel's WireGuard (Linux 5.6 on; a container: its host's): an
+      # interface made and removed, password-less (setup:prepare's rules);
+      # asking for the password only when that fails (no rule yet, no module)
+      probe = test(:sudo, '-n', 'ip', 'link', 'add', 'vpn-probe0', 'type', 'wireguard') && test(:sudo, '-n', 'ip', 'link', 'del', 'vpn-probe0')
+      unless probe || test(:sudo, *VueScaffold::CapistranoSudo.args('ip link add vpn-probe0 type wireguard && ip link del vpn-probe0'))
         test(:sudo, *VueScaffold::CapistranoSudo.args('modprobe wireguard'))
         unless test(:sudo, *VueScaffold::CapistranoSudo.args('ip link add vpn-probe0 type wireguard && ip link del vpn-probe0'))
           abort "#{server.hostname}: the kernel can't make a WireGuard interface (#{capture(:uname, '-r').strip}): " \
@@ -67,10 +70,21 @@ namespace :vpn do
       sysctl = "# the exit node forwards its devices' traffic (cap #{fetch :stage} vpn:system)\nnet.ipv4.ip_forward = 1\n"
       sysctl += "net.ipv6.conf.all.forwarding = 1\nnet.ipv6.conf.default.accept_ra = 2\nnet.ipv6.conf.all.accept_ra = 2\n" if settings[:tunnel_ipv6]
       sudo 'sysctl -q -p /etc/sysctl.d/90-vpn.conf' if root_file!('/etc/sysctl.d/90-vpn.conf', sysctl)
-      # ufw, when it's on: the site and the node's WireGuard port
+      # ufw, when it's on: the site and the node's WireGuard port, allowed
+      # where they aren't yet (its status read password-less: setup:prepare's
+      # rules; with no rule yet, through the password)
       port = vpn_port(server)
-      if test(:sudo, *VueScaffold::CapistranoSudo.args('ufw status | grep -q "Status: active"'))
-        sudo "ufw allow 80/tcp && ufw allow 443/tcp && ufw allow #{port}/udp"
+      if test('command -v ufw >/dev/null')
+        status = capture(:sudo, '-n', 'ufw', 'status', raise_on_non_zero_exit: false)
+        unless status.include?('Status:')
+          asked = VueScaffold::CapistranoSudo.args('ufw status')
+          asked.last[:raise_on_non_zero_exit] = false # (SSHKit's options: one hash, last)
+          status = capture(:sudo, *asked)
+        end
+        if status.include?('Status: active')
+          missing = [ '80/tcp', '443/tcp', "#{port}/udp" ].reject { |rule| status.match?(%r{^#{Regexp.escape(rule)}\s+ALLOW\b}) }
+          sudo missing.map { "ufw allow #{it}" }.join(' && ') if missing.any?
+        end
       end
       warn "#{server.hostname}: open TCP 80, 443 and UDP #{port} (the exit node's WireGuard) in the provider's firewall, if it has one"
     end
@@ -131,7 +145,9 @@ namespace :vpn do
       database = VueScaffold::CapistranoNodes.database(self)[:database]
       hba = capture(:psql, 'postgres', '-XAtc', Shellwords.escape('SHOW hba_file')).strip
       line = "host  #{database}  #{role}  #{fetch :mesh_network}  scram-sha-256"
-      next if test(:sudo, *VueScaffold::CapistranoSudo.args("grep -qE '^host[[:space:]]+#{database}[[:space:]]+#{role}[[:space:]]' #{hba}"))
+      # (its rules read through PostgreSQL, as the superuser it is: no sudo)
+      allowed = "SELECT 1 FROM pg_hba_file_rules WHERE type = 'host' AND '#{database}' = ANY(database) AND '#{role}' = ANY(user_name)"
+      next if capture(:psql, 'postgres', '-XAtc', Shellwords.escape(allowed)).strip == '1'
       sudo "printf '%s\\n' #{Shellwords.escape("# replication peers (the app's role), over the WireGuard mesh only (cap #{fetch :stage} vpn:replication_role)")} #{Shellwords.escape(line)} >> #{hba}"
       execute :psql, 'postgres', '-XAtqc', Shellwords.escape('SELECT pg_reload_conf()')
       info "#{VueScaffold::CapistranoNodes.name(host)}: #{line}"
