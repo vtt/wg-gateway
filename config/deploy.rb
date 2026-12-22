@@ -76,8 +76,13 @@ after 'setup:prepare', 'vpn:system' # (WireGuard, iptables, forwarding, the fire
 after 'deploy:updated', 'vite:build' # (bundled by then: vue_scaffold's client from the gem; before the release goes live)
 after 'deploy:migrate', 'setup:seed'
 after 'deploy:finishing', 'puma:restart'
+before 'puma:restart', 'vpn:sudoers' # (an existing node's rules before the new release syncs: a command it adds, nft's say)
 after 'deploy:finished', 'vpn:node' # (after replication's join: a new copy writes once it has joined)
-after 'vpn:node', 'vpn:sudoers'
+after 'vpn:node', :vpn_sudoers_again do # (a new node's: its exit node exists only now; once more, a Rake task runs once otherwise)
+  Rake::Task['vpn:sudoers'].reenable
+  invoke 'vpn:sudoers'
+end
+after :vpn_sudoers_again, 'vpn:sync'
 
 SSHKit::Backend::Netssh.configure do |ssh|
   ssh.connection_timeout = 30
