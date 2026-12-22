@@ -116,6 +116,8 @@ GEM
     bindata (2.4.15)
     bootsnap (1.27.0)
       msgpack (~> 1.5)
+    brakeman (8.1.1)
+      racc
     bson (5.2.1)
       base64
       bigdecimal
@@ -124,6 +126,9 @@ GEM
     bullet (8.3.1)
       activesupport (>= 3.0.0)
       uniform_notifier (~> 1.11)
+    bundler-audit (0.9.3)
+      bundler (>= 1.2.0)
+      thor (~> 1.0)
     capistrano (3.20.1)
       airbrussh (>= 1.0.0)
       i18n
@@ -407,8 +412,10 @@ DEPENDENCIES
   base64
   bcrypt (~> 3.1.7)
   bootsnap
+  brakeman
   bson (~> 5.2)
   bullet
+  bundler-audit
   capistrano
   capistrano-bundler
   capistrano-rails
@@ -455,9 +462,11 @@ CHECKSUMS
   bigdecimal (4.1.4) sha256=786b23cdc1f7d300c68400d618781cf8c812a5eceb657e7792774569a8cae593
   bindata (2.4.15) sha256=e567e4278223e041caf4e623de870b2df8a93479d8f13e2b478bad45e0fbc413
   bootsnap (1.27.0) sha256=f36ce46cec20832af8b3896da403e26d5784dd744bc9491a94f9e32f3920405e
+  brakeman (8.1.1) sha256=a038d25ef911be910171222d2355e11ff5b5048cc4e2f08e7a4c11eccd4f418a
   bson (5.2.1) sha256=7cef822f8ab921f071473d2343112d61e97e6294e125143d8dd5f025e4d13b8c
   builder (3.3.0) sha256=497918d2f9dca528fdca4b88d84e4ef4387256d984b8154e9d5d3fe5a9c8835f
   bullet (8.3.1) sha256=e38418cc49c9cf3fae2a2a0f04ec152fec4b57f12752b6e678f54bf847baab53
+  bundler-audit (0.9.3) sha256=81c8766c71e47d0d28a0f98c7eed028539f21a6ea3cd8f685eb6f42333c9b4e9
   capistrano (3.20.1) sha256=b0d54ba5cf49bb194998bf6b427e889aa36ed05f545ecf7cc37acb9d529e9ae9
   capistrano-bundler (2.2.0) sha256=47b4cf2ea17ea132bb0a5cabc5663443f5190a54f4da5b322d04e1558ff1468c
   capistrano-rails (1.7.0) sha256=aca57455e8c5435785e0f938e16aa5b79c263694a755e1dca1c5d1743b40aae7

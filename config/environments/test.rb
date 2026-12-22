@@ -50,4 +50,11 @@ Rails.application.configure do
 
   # Jobs go to Active Job's test adapter (assert_enqueued_with), not skiplock.
   config.active_job.queue_adapter = :test
+
+  # Active Record encryption (the WireGuard private keys): fixed keys for
+  # tests only, so they run without config/master.key (CI); the other
+  # environments' are active_record_encryption in the credentials
+  config.active_record.encryption.primary_key = 'test-primary-key-not-a-secret-000000'
+  config.active_record.encryption.deterministic_key = 'test-deterministic-key-not-a-secret-0'
+  config.active_record.encryption.key_derivation_salt = 'test-key-derivation-salt-not-a-secret'
 end
