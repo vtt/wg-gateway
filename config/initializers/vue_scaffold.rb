@@ -101,6 +101,8 @@ Rails.application.config.to_prepare do
       # (the left, below Version)
       d.replication area: :left, order: 30
       d.sign_ins area: :left, order: 40
+      # each table's size, the biggest first (the gem's, as postgrid's)
+      d.database area: :right, tables: 25
     end
 
     # `User` as a short name for VueScaffold::User in the app's code

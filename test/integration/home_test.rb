@@ -33,7 +33,7 @@ class HomeTest < ScaffoldTestCase
     assert_equal 'Version', dashboard(@admin).find { it[:id].to_s == 'version' }[:title]
     assert_equal %w[version services background_jobs replication sign_ins], dashboard(@admin).select { it[:area].to_s == 'left' }.map { it[:id].to_s }, 'Services, Background jobs, Replication and Sign-ins below Version'
     assert_equal %w[Waiting Oldest\ waiting Running Failing\ now Dead Processed\ today], widget(dashboard(@admin), 'background_jobs').keys
-    assert_empty dashboard(@admin).select { it[:area].to_s == 'right' }, 'no right column'
+    assert_equal %w[database], dashboard(@admin).select { it[:area].to_s == 'right' }.map { it[:id].to_s }, 'Database on the right'
     assert_equal [ [ 'web', 'portal', '203.0.113.5' ] ], widget(widgets, 'my_access')
     assert_equal [ [ 'phone', 'hub1', '10.10.0.2', 'never', '', '' ] ], widget(widgets, 'my_tunnels')
 
