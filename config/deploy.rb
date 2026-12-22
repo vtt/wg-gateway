@@ -1,4 +1,5 @@
 # config valid for current version and patch releases of Capistrano
+require 'shellwords' # (the BRANCH file's hook)
 lock '~> 3.20'
 
 # Each server is an exit node: the app (Puma behind nginx), its own
@@ -67,6 +68,10 @@ before 'git:check', :ensure_ssh_agent do
     ENV['SSH_AGENT_SHUTDOWN'] = '1'
     `ssh-add 2>&1`
   end
+end
+# the release's branch beside Capistrano's REVISION (Home's Version widget)
+after 'deploy:set_current_revision', :branch_file do
+  on release_roles(:all) { execute :echo, Shellwords.escape(fetch(:branch).to_s), '>', release_path.join('BRANCH') }
 end
 before 'deploy:starting', 'setup:prepare'
 before 'deploy:check', 'setup:check'

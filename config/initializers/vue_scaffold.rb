@@ -59,10 +59,15 @@ Rails.application.config.to_prepare do
     config.dashboard do |d|
       signed_in = ->(user) { user.is_a?(VueScaffold::User) }
 
-      d.table('My access', id: 'my_access', order: 10, if: signed_in, columns: %w[Server Teams Addresses],
+      # (last in the middle, at its full height: no max_height)
+      d.table('My access', id: 'my_access', order: 40, max_height: 'none', if: signed_in, columns: %w[Server Teams Addresses],
               empty: 'No access yet: an administrator adds you to a group with access') do |user|
-        Server.accessible_by(WireguardConfig.acting(user)).includes(:teams).order(:name)
-              .map { [ it.name, it.teams.map(&:name).sort.join(', '), [ it.ipv4, it.ipv6 ].compact.map(&:to_s).join(', ') ] }
+        # (its teams: the ones the user's groups reach it through, not every team it's in)
+        user = WireguardConfig.acting(user)
+        routed = Team.enabled.where(id: AccessRoute.active.granted_to(user).select(:team_id)).pluck(:id).to_set
+        Server.accessible_by(user).includes(:teams).order(:name).map do |server|
+          [ server.name, server.teams.select { routed.include?(it.id) }.map(&:name).sort.join(', '), [ server.ipv4, server.ipv6 ].compact.map(&:to_s).join(', ') ]
+        end
       end
 
       d.table('My tunnels', id: 'my_tunnels', order: 20, refresh: 60, if: signed_in,
@@ -77,7 +82,8 @@ Rails.application.config.to_prepare do
         end
       end
 
-      d.table('Exit nodes', id: 'exit_nodes', area: :left, order: 10, refresh: 60, admin: true,
+      # (the middle, above My access)
+      d.table('Exit nodes', id: 'exit_nodes', order: 35, refresh: 60, admin: true,
               columns: [ 'Node', 'Endpoint', 'Synced', 'Connected', 'Error' ]) do
         connected = WireguardPeer.where(last_handshake_at: 3.minutes.ago..).group(:node_id).count
         Node.order(:name).map do |node|
@@ -85,9 +91,8 @@ Rails.application.config.to_prepare do
           [ node.enabled ? node.name : "#{node.name} (disabled)", "#{node.endpoint}:#{node.listen_port}", synced, connected[node.id].to_i, node.sync_error ]
         end
       end
-      d.values('Application', area: :left, order: 20, admin: true) do
-        { 'Rails' => Rails.version, 'Ruby' => RUBY_VERSION, 'Environment' => Rails.env }
-      end
+      # the release, Puma's workers and memory (app/models/app_status.rb)
+      d.values('Version', id: 'version', area: :left, order: 20, refresh: 60, admin: true) { AppStatus.values }
 
       d.replication area: :right, order: 10
       d.sign_ins area: :right, order: 20

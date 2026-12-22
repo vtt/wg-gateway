@@ -27,7 +27,10 @@ class HomeTest < ScaffoldTestCase
 
   test 'the dashboard: a user\'s access and tunnels; nodes, replication and sign-ins for site admins' do
     widgets = dashboard(@john)
-    assert_equal %w[my_access my_tunnels], widgets.map { it[:id] }
+    assert_equal %w[my_tunnels my_access], widgets.map { it[:id] }, "My access last, at its full height"
+    assert_equal 'none', widgets.find { it[:id] == 'my_access' }[:max_height], 'never capped'
+    assert_equal %w[my_tunnels failed_jobs exit_nodes my_access], dashboard(@admin).select { it[:area].to_s == 'main' }.map { it[:id].to_s }, 'exit nodes above My access'
+    assert_equal 'Version', dashboard(@admin).find { it[:id].to_s == 'version' }[:title]
     assert_equal [ [ 'web', 'portal', '203.0.113.5' ] ], widget(widgets, 'my_access')
     assert_equal [ [ 'phone', 'hub1', '10.10.0.2', 'never', '', '' ] ], widget(widgets, 'my_tunnels')
 
@@ -35,6 +38,12 @@ class HomeTest < ScaffoldTestCase
     assert_includes admin, 'exit_nodes'
     assert_includes admin, 'replication'
     assert_empty widget(dashboard(@admin), 'my_tunnels'), 'their own devices: none'
+  end
+
+  test 'My access: only through the user\'s groups (a site admin reading every record reaches nothing by it), each server with the teams that grant it' do
+    Team.create!(name: 'billing', servers: [ @web ]) # (web in a second team, none of John's groups routed to it)
+    assert_equal [ [ 'web', 'portal', '203.0.113.5' ] ], widget(dashboard(@john), 'my_access'), 'portal only'
+    assert_empty widget(dashboard(@admin), 'my_access'), 'a site admin in no group: no access'
   end
 
   test 'an admin simulating a user sees that user\'s dashboard' do
