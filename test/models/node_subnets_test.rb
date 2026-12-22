@@ -8,6 +8,16 @@ class NodeSubnetsTest < ActiveSupport::TestCase
     @hub1 = Node.create!(name: 'hub1', endpoint: 'hub1.example.org', tunnel_ipv4: '10.100.0.0/16', tunnel_ipv6: 'fd10:100::/64')
   end
 
+  test 'a node\'s name: at most 15 of a-z, 0-9, _ (its devices\' tunnel file, wg-quick\'s interface name), in the model and the database' do
+    node = ->(name) { Node.new(name:, endpoint: 'n.example.org', tunnel_ipv4: '10.200.0.0/16') }
+    assert node.call('helsinki_backup').valid?, '15'
+    [ 'helsinki_backup1', 'Helsinki', 'hel-sinki', 'hel.sinki', '', 'con', 'nul', 'aux', 'prn', 'com1', 'lpt9' ].each { assert_not node.call(it).valid?, it.inspect }
+    assert node.call('com10').valid?, 'only com1-9, lpt1-9'
+    assert node.call('console').valid?, 'the names alone'
+    assert_raises(ActiveRecord::StatementInvalid) { Node.insert({ name: 'com1', endpoint: 'n.example.org', tunnel_ipv4: '10.200.0.0/16', listen_port: 51_821 }) }
+    assert_raises(ActiveRecord::StatementInvalid) { Node.insert({ name: 'helsinki_backup1', endpoint: 'n.example.org', tunnel_ipv4: '10.200.0.0/16', listen_port: 51_821 }) }
+  end
+
   test 'nodes side by side, one /16 each' do
     assert Node.create!(name: 'hub2', endpoint: 'hub2.example.org', tunnel_ipv4: '10.101.0.0/16')
     assert Node.create!(name: 'hub3', endpoint: 'hub3.example.org', tunnel_ipv4: '10.102.0.0/16')

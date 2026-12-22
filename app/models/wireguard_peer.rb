@@ -149,7 +149,7 @@ class WireguardPeer < ApplicationRecord
   end
 
   # wg-quick names the interface after the file: at most 15 of [a-zA-Z0-9_=+.-]
-  def conf_filename = "#{node.name.gsub(/[^a-zA-Z0-9_=+.-]+/, '-')[0, 15]}.conf"
+  def conf_filename = "#{node.name}.conf" # (a node's name: at most 15 of [a-z0-9_], Node)
 
   private
 

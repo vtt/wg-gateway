@@ -17,7 +17,13 @@ class Node < ApplicationRecord
   # the nodes whose tunnel subnets overlap network (a CIDR: one holds the other)
   scope :overlapping, ->(network) { where('nodes.tunnel_ipv4 && CAST(:network AS inet) OR nodes.tunnel_ipv6 && CAST(:network AS inet)', network: network.to_s) }
 
-  validates :name, presence: true, uniqueness: true, format: { with: /\A[a-z0-9_]{1,32}\z/, message: 'is lowercase letters, digits and _ (at most 32): the name its app instance runs as' }
+  # (the name its app instance runs as, and its devices' tunnel file, <name>.conf:
+  # wg-quick names the interface after it, Linux's limit 15 characters)
+  validates :name, presence: true, uniqueness: true, format: { with: /\A[a-z0-9_]{1,15}\z/, message: 'is lowercase letters, digits and _ (at most 15): the tunnel\'s name on devices' }
+  # (and never a name Windows keeps for its devices: its WireGuard refuses
+  # such a tunnel, whatever the letters' case)
+  WINDOWS_RESERVED = %w[con prn aux nul] + (1..9).flat_map { [ "com#{it}", "lpt#{it}" ] }
+  validates :name, exclusion: { in: WINDOWS_RESERVED, message: 'is a name Windows keeps for a device: its WireGuard refuses the tunnel' }
   validates :endpoint, presence: true
   validates :listen_port, numericality: { only_integer: true, in: 1..65_535 }
   validates :mtu, numericality: { only_integer: true, in: 1280..9000 }, allow_nil: true

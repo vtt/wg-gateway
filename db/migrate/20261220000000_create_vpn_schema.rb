@@ -112,7 +112,8 @@ class CreateVPNSchema < ActiveRecord::Migration[8.1]
       t.jsonb :__vs_data__, null: false, default: {}      # who created / updated it (VueScaffold::Auditable)
       t.timestamps null: false
 
-      t.check_constraint "name ~ '^[a-z0-9_]{1,32}$'", name: 'nodes_name_format' # (replication's node names)
+      t.check_constraint "name ~ '^[a-z0-9_]{1,15}$'", name: 'nodes_name_format' # (a device's tunnel file, <name>.conf: wg-quick's interface name, 15 at most)
+      t.check_constraint "name !~ '^(con|prn|aux|nul|com[1-9]|lpt[1-9])$'", name: 'nodes_name_windows' # (names Windows keeps: its WireGuard refuses them)
       t.check_constraint 'listen_port BETWEEN 1 AND 65535', name: 'nodes_listen_port_range'
       t.check_constraint 'mtu IS NULL OR mtu BETWEEN 1280 AND 9000', name: 'nodes_mtu_range'
       t.check_constraint 'ipv4 IS NULL OR family(ipv4) = 4', name: 'nodes_ipv4_family'

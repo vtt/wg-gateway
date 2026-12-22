@@ -9,7 +9,10 @@ server '135.181.179.236', port: 2200, user: 'vpn', roles: %i[app db web], vs_nod
 #             changed there afterwards, never by the deploy):
 #               name         the exit node's name (the app runs as it:
 #                            VPN_NODE; the devices' .conf files are named
-#                            after it); vs_node: when left out
+#                            after it, so at most 15 of a-z, 0-9, _:
+#                            wg-quick's interface name; not con, prn, aux,
+#                            nul, com1-9, lpt1-9: Windows refuses those);
+#                            vs_node: when left out
 #               endpoint     the name or address devices dial
 #               port         the UDP port they dial: 51821 by default (not
 #                            51820 in a mesh: the replication's); opened
