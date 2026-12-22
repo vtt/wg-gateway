@@ -1,4 +1,6 @@
+set :mesh_port, 51810 # the replication mesh's UDP port (wg0), every node's (forwarded to it where it's behind NAT)
 server '135.181.179.236', port: 2200, user: 'vpn', roles: %i[app db web], vs_node: 'node1', mesh: '10.77.0.1', vpn: { name: 'helsinki001', endpoint: '135.181.179.236', port: 55001, tunnel_ipv4: '10.102.0.0/16', ipv4: '135.181.179.236', dns: %w[1.1.1.1] }
+server '65.108.40.43', port: 2200, user: 'vpn', roles: %i[app db web], vs_node: 'node2', mesh: '10.77.0.2', vpn: { name: 'helsinki002', endpoint: '65.108.40.43', port: 55001, tunnel_ipv4: '10.103.0.0/16', ipv4: '65.108.40.43', dns: %w[1.1.1.1] }
 # The exit nodes, one line each (a brand new Debian or Ubuntu server; user: a
 # sudo user there, its password asked once a run):
 #

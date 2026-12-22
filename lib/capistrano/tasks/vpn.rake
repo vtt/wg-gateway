@@ -20,12 +20,12 @@ namespace :vpn do
   def vpn_node_settings(server) = (server.properties.fetch(:vpn) || {}).transform_keys(&:to_sym)
 
   # the UDP port its devices dial (vpn: { port: }; the app's default; never
-  # the replication mesh's 51820 on a server in the mesh)
+  # the replication mesh's (:mesh_port) on a server in the mesh)
   def vpn_port(server)
     port = vpn_node_settings(server).fetch(:port, 51_821)
     port = Integer(port, exception: false)
     abort("#{server.hostname}: vpn: { port: } must be a UDP port, 1 to 65535") unless port&.between?(1, 65_535)
-    abort("#{server.hostname}: vpn: { port: 51820 } is the replication mesh's (wg0): pick another") if port == 51_820 && server.properties.fetch(:mesh)
+    abort("#{server.hostname}: vpn: { port: #{port} } is the replication mesh's (wg0): pick another") if port == fetch(:mesh_port, 51_820).to_i && server.properties.fetch(:mesh)
     port
   end
 
