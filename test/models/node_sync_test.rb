@@ -71,41 +71,50 @@ class NodeSyncTest < ActiveSupport::TestCase
     refute_includes conf, '# Carol: pc'
   end
 
-  test 'the rules let each user reach only what was granted, and drop the rest' do
+  test 'the access list lets each user reach only what was granted, both ways, and drops the rest' do
+    nft = sync.nft_rules
+    laptop4, phone4 = peer(@laptop).ipv4, peer(@phone).ipv4
+    assert_includes nft, "#{laptop4} . 203.0.113.5/32"
+    assert_includes nft, "#{phone4} . #{peer(@nas.wireguard_config).ipv4}/32"
+    assert_includes nft, "#{phone4} . 192.168.50.0/24"
+    refute_includes nft, '203.0.113.9', 'granted to no one'
+    assert_equal 3, nft[/set allowed4 \{.*?\n  \}/m].scan(/^ +[\d.]+ \. /).size
+    assert_includes nft, "#{peer(@laptop).ipv6} . 2001:db8::5/128"
+    # the peer's way, and each grant's replies (the pairs reversed), those alone: no blanket "established" rule
+    assert_includes nft, 'iifname "wg-vpn" ip saddr . ip daddr @allowed4 meta mark set meta mark or 0x56500000 accept'
+    assert_includes nft, 'oifname "wg-vpn" ct state established,related ip daddr . ip saddr @allowed4 meta mark set meta mark or 0x56500000 accept'
+    assert_includes nft, 'oifname "wg-vpn" ct state established,related ip6 daddr . ip6 saddr @allowed6'
+    refute_match(/^\s*ct state established/, nft)
+    assert nft.index('iifname "wg-vpn" drop') > nft.rindex(' accept')
+    assert_match(/\Atable inet vpn_wg_vpn \{\}\ndelete table inet vpn_wg_vpn\n/, nft, 'replaced whole')
+
+    # iptables: what the access list marked, nothing else
     v4 = sync.rules(4)
-    assert_match %r{-A WG-VPN-FORWARD -i wg-vpn -s #{peer(@laptop).ipv4}/32 -d 203.0.113.5/32 -m comment --comment "Alice: laptop" -j ACCEPT}, v4
-    assert_match %r{-s #{peer(@phone).ipv4}/32 -d #{peer(@nas.wireguard_config).ipv4}/32 }, v4
-    assert_match %r{-s #{peer(@phone).ipv4}/32 -d 192.168.50.0/24 }, v4
-    refute_includes v4, '203.0.113.9', 'granted to no one'
-    assert_equal 3, v4.scan('-A WG-VPN-FORWARD -i wg-vpn').size
-    # each grant's replies, and those alone: no blanket "established" rule
-    assert_match %r{-A WG-VPN-FORWARD -o wg-vpn -s 203.0.113.5/32 -d #{peer(@laptop).ipv4}/32 -m conntrack --ctstate ESTABLISHED,RELATED -m comment --comment "Alice: laptop" -j ACCEPT}, v4
-    assert_equal 3, v4.scan(/-A WG-VPN-FORWARD -o wg-vpn -s \S+ -d \S+ -m conntrack --ctstate ESTABLISHED,RELATED/).size
-    refute_match(/-A WG-VPN-FORWARD -m conntrack/, v4)
-    assert_includes v4, '-A WG-VPN-FORWARD -o wg-vpn -p icmp -m conntrack --ctstate RELATED -j ACCEPT'
-    assert v4.index('-A WG-VPN-FORWARD -j DROP') > v4.rindex('-j ACCEPT')
+    assert_equal [ '-A WG-VPN-FORWARD -m mark --mark 0x56500000/0x56500000 -j ACCEPT', '-A WG-VPN-FORWARD -j DROP' ], v4.lines.map(&:chomp).grep(/-A WG-VPN-FORWARD/)
     assert_includes v4, '-A WG-VPN-INPUT -d 10.10.0.1/32 -p udp --dport 53 -j ACCEPT' # (its own address is a DNS server)
     assert_includes v4, '-A WG-VPN-POSTROUTING -s 10.10.0.0/24 ! -o wg-vpn -j MASQUERADE'
-
-    v6 = sync.rules(6)
-    assert_match %r{-s #{peer(@laptop).ipv6}/128 -d 2001:db8::5/128 }, v6
-    refute_includes v6, '203.0.113.5'
-    refute_includes v6, '--dport 53', 'its IPv6 address isn\'t in its dns list'
+    refute_includes sync.rules(6), '--dport 53', 'its IPv6 address isn\'t in its dns list'
   end
 
-  test 'a grant taken away takes its rules both ways: its open connections are cut too' do
+  test 'a destination inside another of the same peer\'s is left out: the set refuses overlaps' do
+    @web_team.servers << Server.create!(name: 'lan', ipv4: '203.0.113.0/24')
+    nft = sync.nft_rules
+    assert_includes nft, "#{peer(@laptop).ipv4} . 203.0.113.0/24"
+    refute_includes nft, "#{peer(@laptop).ipv4} . 203.0.113.5/32"
+  end
+
+  test 'a grant taken away takes its pairs: its open connections are cut too' do
     AccessRoute.where(group: @alices).destroy_all
-    v4 = sync.rules(4)
-    refute_match %r{-s #{peer(@laptop).ipv4}/32 }, v4
-    refute_match %r{-d #{peer(@laptop).ipv4}/32 }, v4, 'its replies too'
+    refute_includes sync.nft_rules, "#{peer(@laptop).ipv4} . "
   end
 
   test 'apply sets the rules before the peers, and runs only commands the sudo rules list' do
     assert sync.run!
     commands = @shell.commands
+    access = commands.index([ 'nft', '-f', @dir.join('wg-vpn.nft').to_s ])
     restore = commands.index { it.first == 'iptables-restore' }
     syncconf = commands.index { it.first(2) == %w[wg syncconf] }
-    assert restore < syncconf, 'no peer before its rules'
+    assert access < restore && restore < syncconf, 'no peer before its access list and rules'
     assert_includes commands, %w[ip link add wg-vpn type wireguard]
     assert_includes commands, [ 'ip', 'address', 'replace', '10.10.0.1/24', 'dev', 'wg-vpn' ]
     assert_includes commands, [ 'iptables', '-t', 'filter', '-I', 'FORWARD', '1', '-i', 'wg-vpn', '-j', 'WG-VPN-FORWARD' ]
@@ -116,6 +125,7 @@ class NodeSyncTest < ActiveSupport::TestCase
     assert @hub.synced_at
     assert_nil @hub.sync_error
     assert_equal 0o600, @dir.join('wg-vpn.conf').stat.mode & 0o777
+    assert_equal 0o600, @dir.join('wg-vpn.nft').stat.mode & 0o777
   end
 
   test 'nothing is applied again until something changes' do
@@ -126,8 +136,8 @@ class NodeSyncTest < ActiveSupport::TestCase
 
     AccessRoute.create!(team: @web_team, group: group_of(@bob))
     assert sync.run!
-    assert(@shell.commands.any? { it.first == 'iptables-restore' })
-    assert_includes @dir.join('rules.v4').read, "-s #{peer(@phone).ipv4}/32 -d 203.0.113.5/32"
+    assert_includes @shell.commands, [ 'nft', '-f', @dir.join('wg-vpn.nft').to_s ]
+    assert_includes @dir.join('wg-vpn.nft').read, "#{peer(@phone).ipv4} . 203.0.113.5/32"
   end
 
   test 'a stale address (the subnet changed) is flushed before its own is set; never otherwise' do

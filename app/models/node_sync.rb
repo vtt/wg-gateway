@@ -10,22 +10,30 @@
 #   and peers with `wg syncconf` from a wg(8) file, which holds only keys and
 #   peers. A peer disabled, expired, or whose user or server is disabled is
 #   left out, so syncconf removes it;
+# - the access list, an nftables table of its own (inet <if>: wg-vpn0 is
+#   vpn_wg_vpn0), replaced whole and atomically by `nft -f`: a set of the
+#   (peer address . destination) pairs granted (Node#access_rules), one rule
+#   each way: a peer's packet to a destination it was granted, and the
+#   replies (no blanket "established" rule: a grant taken away cuts its open
+#   connections too). It runs before iptables' FORWARD (priority filter - 10),
+#   drops everything else to or from the interface, and marks what it lets
+#   through (FORWARD_MARK). A set grows by a pair per grant without making
+#   the batch big: one iptables rule per pair outgrew the netlink message an
+#   unprivileged container may send (sendmsg: Message too long);
 # - iptables (and ip6tables), in chains of its own, replaced whole and
 #   atomically by `iptables-restore --noflush`, named after the interface
 #   (wg-vpn0: WG-VPN0-FORWARD, ...):
-#     <IF>-FORWARD     user peers reach only the servers their groups' teams hold
-#                      (Node#access_rules), and get their replies, grant by
-#                      grant (no blanket "established" rule: a grant taken
-#                      away cuts its open connections too); everything else
-#                      to or from the interface is dropped
+#     <IF>-FORWARD     accepts what the access list marked (past ufw's own
+#                      FORWARD policy), drops the rest: without the nft table,
+#                      nothing passes
 #     <IF>-INPUT       the node itself: ping, and DNS when its own address
 #                      is in its dns list; nothing else (the replication
 #                      mesh, PostgreSQL) from the tunnels
 #     <IF>-POSTROUTING the tunnels' traffic leaves from the node's public
 #                      address, the one the servers allow (MASQUERADE)
 #   with one jump into each from FORWARD, INPUT and POSTROUTING, added once.
-#   The rules are applied before the peers, so a new peer is never let
-#   through unfiltered;
+#   The access list and rules are applied before the peers, so a new peer is
+#   never let through unfiltered;
 # - routes into the interface for the networks behind servers (their
 #   allowed_ips: WireGuard picks the peer, but the kernel must send the
 #   traffic to the interface first; wg-quick would add them, `wg` doesn't).
@@ -57,6 +65,9 @@ class NodeSync
   ROUTE_PROTO = 233
   # the root-owned helper that changes them (lib/sbin/vpn-routes; cap vpn:sudoers installs it)
   ROUTE_HELPER = '/usr/local/sbin/vpn-routes'
+  # the packet mark the access list sets on what it lets through, which the
+  # iptables FORWARD chain accepts (bits of its own: others' marks kept)
+  FORWARD_MARK = 0x5650_0000
 
   Error = Class.new(StandardError)
 
@@ -128,7 +139,8 @@ class NodeSync
   def apply!(now = Time.current)
     families.each { raise Error, "IPv#{it} forwarding is off (sysctl #{it == 4 ? 'net.ipv4.ip_forward' : 'net.ipv6.conf.all.forwarding'}=1)" unless shell.forwarding?(it) }
     write_files
-    families.each { shell.run(restore_command(it), '--noflush', rules_path(it).to_s) } # the rules first: no peer unfiltered
+    shell.run('nft', '-f', nft_path.to_s) # the access list and rules first: no peer unfiltered
+    families.each { shell.run(restore_command(it), '--noflush', rules_path(it).to_s) }
     ensure_jumps
     ensure_interface
     shell.run('wg', 'syncconf', interface, wg_path.to_s)
@@ -234,32 +246,52 @@ class NodeSync
     if node.dns.any? { it.to_s == own.split('/').first }
       lines.push("-A #{input_chain} -d #{own} -p udp --dport 53 -j ACCEPT", "-A #{input_chain} -d #{own} -p tcp --dport 53 -j ACCEPT")
     end
-    # no blanket "established" rule here: each grant lets its own connections
-    # through, both ways, so a grant taken away cuts the ones still open at
-    # the next sync (their next packet is dropped), not only new ones. ICMP
-    # errors about a connection (RELATED: from a router on the way, e.g. a
-    # path MTU's) carry no data and come back to any peer.
-    error = family == 4 ? '-p icmp' : '-p ipv6-icmp'
-    lines.push("-A #{input_chain} -j DROP", "-A #{forward_chain} -o #{interface} #{error} -m conntrack --ctstate RELATED -j ACCEPT")
-    access_rules.each do |peer, destinations|
-      source = family == 4 ? peer.ipv4 : peer.ipv6
-      next unless source
-
-      source = ApplicationRecord.cidr(source)
-      comment = "-m comment --comment \"#{peer.wireguard_config.to_label.gsub(/[^\w .:@-]/, '_')[0, 200]}\""
-      destinations.select { family == 4 ? !it.include?(':') : it.include?(':') }.each do |destination|
-        lines << "-A #{forward_chain} -i #{interface} -s #{source} -d #{destination} #{comment} -j ACCEPT" # the peer's way: it starts them
-        lines << "-A #{forward_chain} -o #{interface} -s #{destination} -d #{source} -m conntrack --ctstate ESTABLISHED,RELATED #{comment} -j ACCEPT" # the replies
-      end
-    end
+    # forwarding: what the access list (nft_rules) marked, nothing else
+    mark = format('0x%08x', FORWARD_MARK)
+    lines.push("-A #{input_chain} -j DROP", "-A #{forward_chain} -m mark --mark #{mark}/#{mark} -j ACCEPT")
     lines.push("-A #{forward_chain} -j DROP", 'COMMIT', '*nat', ":#{nat_chain} - [0:0]",
                "-A #{nat_chain} -s #{subnet} ! -o #{interface} -j MASQUERADE", 'COMMIT')
     "#{lines.join("\n")}\n"
   end
 
+  # The access list, for nft -f: the table made if missing, then deleted and
+  # made again, in one transaction (a set's elements and the chain replaced
+  # whole). Each pair is a peer's address and a destination it was granted;
+  # no blanket "established" rule: each grant lets its own connections
+  # through, both ways, so a grant taken away cuts the ones still open at
+  # the next sync (their next packet is dropped), not only new ones. ICMP
+  # errors about a connection (RELATED: from a router on the way, e.g. a
+  # path MTU's) carry no data and come back to any peer.
+  def nft_rules
+    mark = format('0x%08x', FORWARD_MARK)
+    accept = "meta mark set meta mark or #{mark} accept"
+    sets = []
+    chain = [ "type filter hook forward priority filter - 10; policy accept;",
+              %(oifname "#{interface}" meta l4proto { icmp, ipv6-icmp } ct state related #{accept}) ]
+    families.each do |family|
+      ip, type = family == 4 ? %w[ip ipv4_addr] : %w[ip6 ipv6_addr]
+      pairs = access_pairs(family)
+      elements = pairs.any? ? "\n    elements = {\n      #{pairs.map { |source, destination| "#{source} . #{destination}" }.join(",\n      ")}\n    }" : ''
+      sets << "  set allowed#{family} {\n    type #{type} . #{type}; flags interval;#{elements}\n  }"
+      chain << %(iifname "#{interface}" #{ip} saddr . #{ip} daddr @allowed#{family} #{accept}) # the peer's way: it starts them
+      chain << %(oifname "#{interface}" ct state established,related #{ip} daddr . #{ip} saddr @allowed#{family} #{accept}) # the replies
+    end
+    chain.push(%(iifname "#{interface}" drop), %(oifname "#{interface}" drop))
+    <<~NFT
+      table inet #{nft_table} {}
+      delete table inet #{nft_table}
+      table inet #{nft_table} {
+      #{sets.join("\n")}
+        chain forward {
+          #{chain.join("\n    ")}
+        }
+      }
+    NFT
+  end
+
   # every command it runs through sudo, as it runs it: the sudo rules
   def privileged_commands
-    families.flat_map do |family|
+    [ [ 'nft', '-f', nft_path.to_s ] ] + families.flat_map do |family|
       bin = family == 4 ? 'iptables' : 'ip6tables'
       [ [ restore_command(family), '--noflush', rules_path(family).to_s ] ] +
         jumps.flat_map { |table, chain, rule| [ [ bin, '-t', table, '-C', chain, *rule ], [ bin, '-t', table, '-I', chain, '1', *rule ] ] }
@@ -272,15 +304,33 @@ class NodeSync
   def input_chain = "#{interface.upcase}-INPUT"
   def forward_chain = "#{interface.upcase}-FORWARD"
   def nat_chain = "#{interface.upcase}-POSTROUTING"
+  # the access list's nftables table (inet), named after the interface too
+  def nft_table = "vpn_#{interface.tr('^a-zA-Z0-9_', '_')}"
 
   def families = [ (4 if node.tunnel_ipv4), (6 if node.tunnel_ipv6) ].compact
 
   def wg_path = dir.join("#{interface}.conf")
   def rules_path(family) = dir.join("rules.v#{family}")
+  def nft_path = dir.join("#{interface}.nft")
 
   private
 
   def access_rules = @access_rules ||= node.access_rules.sort_by { |peer, _| peer.id }
+
+  # [peer address, destination CIDR] for one family, sorted. A destination
+  # inside another of the same peer's (a server's address within another's
+  # network) is left out: the wider one holds it, and an interval set
+  # refuses overlapping elements.
+  def access_pairs(family)
+    access_rules.flat_map do |peer, destinations|
+      source = family == 4 ? peer.ipv4 : peer.ipv6
+      next [] unless source
+
+      networks = destinations.map { IPAddr.new(it) }.select { family == 4 ? it.ipv4? : it.ipv6? }.uniq
+      networks = networks.reject { |inner| networks.any? { |outer| outer != inner && outer.prefix < inner.prefix && outer.include?(inner) } }
+      networks.sort_by { [ it.to_i, it.prefix ] }.map { [ source.to_s, "#{it}/#{it.prefix}" ] }
+    end
+  end
 
   def restore_command(family) = family == 4 ? 'iptables-restore' : 'ip6tables-restore'
 
@@ -336,6 +386,7 @@ class NodeSync
   def write_files
     FileUtils.mkdir_p(dir, mode: 0o700)
     write(wg_path, wg_conf)
+    write(nft_path, nft_rules)
     families.each { write(rules_path(it), rules(it)) }
   end
 
@@ -345,7 +396,7 @@ class NodeSync
   end
 
   def digest
-    @digest ||= Digest::SHA256.hexdigest([ wg_conf, *families.map { rules(it) }, interface_commands.inspect, routes.inspect ].join("\0"))
+    @digest ||= Digest::SHA256.hexdigest([ wg_conf, nft_rules, *families.map { rules(it) }, interface_commands.inspect, routes.inspect ].join("\0"))
   end
 
   def apply_due?(now)

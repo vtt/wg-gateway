@@ -5,7 +5,8 @@ require 'json'
 #
 #   vpn:system    WireGuard (wireguard-tools from the distribution, built from
 #                 source where it has none; the kernel's module checked),
-#                 iproute2, iptables, IP forwarding, the firewall (ufw, when on)
+#                 iproute2, iptables, nftables (the access list's set), IP
+#                 forwarding, the firewall (ufw, when on)
 #   vpn:node      the server's exit node in the app, from its vpn: settings in
 #                 config/deploy/<stage>.rb, the first time (the app's after)
 #   vpn:sudoers   NodeSync's sudo rules (bin/rails vpn:sudoers: exact
@@ -33,11 +34,11 @@ namespace :vpn do
     File.read('config/initializers/vue_scaffold.rb')[/^\s*VueScaffold\.config\.replication_role\s*=\s*'(\w+)'/, 1] || 'vs_peer'
   end
 
-  desc 'WireGuard, iproute2, iptables, IP forwarding and the firewall on each exit node'
+  desc 'WireGuard, iproute2, iptables, nftables, IP forwarding and the firewall on each exit node'
   task :system do
     on roles(:app) do |server|
       settings = vpn_node_settings(server)
-      packages = %w[iproute2 iptables].reject { |name| test("dpkg -s #{name} >/dev/null 2>&1") }
+      packages = %w[iproute2 iptables nftables].reject { |name| test("dpkg -s #{name} >/dev/null 2>&1") }
       sudo "DEBIAN_FRONTEND=noninteractive apt-get -y install #{packages.join(' ')}" if packages.any?
       # wireguard-tools: the distribution's (Debian 11, Ubuntu 20.04 on), else built from source
       unless test('command -v wg')

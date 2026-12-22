@@ -98,12 +98,9 @@ class TeamAccessRoutesTest < ActiveSupport::TestCase
   test 'the node lets the device through to each of the team\'s servers, both ways' do
     laptop = @alice.wireguard_configs.create!(name: 'laptop')
     source = laptop.wireguard_peers.find_by!(node: @hub).ipv4.to_s
-    v4 = NodeSync.new(@hub.reload, interface: 'wg-vpn', dir: Pathname(Dir.mktmpdir), shell: Object.new).rules(4)
-    %w[203.0.113.11 203.0.113.12].each do |server|
-      assert_includes v4, "-i wg-vpn -s #{source}/32 -d #{server}/32 "
-      assert_includes v4, "-o wg-vpn -s #{server}/32 -d #{source}/32 -m conntrack --ctstate ESTABLISHED,RELATED "
-    end
-    refute_includes v4, '203.0.113.20'
+    nft = NodeSync.new(@hub.reload, interface: 'wg-vpn', dir: Pathname(Dir.mktmpdir), shell: Object.new).nft_rules
+    %w[203.0.113.11 203.0.113.12].each { assert_includes nft, "#{source} . #{it}/32" } # (each way: the replies match the pair reversed)
+    refute_includes nft, '203.0.113.20'
   end
 
   test 'a team\'s change resyncs the node' do
