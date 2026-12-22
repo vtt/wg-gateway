@@ -18,6 +18,21 @@ namespace :setup do
     execute :sudo, *VueScaffold::CapistranoSudo.args(cmd)
   end
 
+  # Redis's setting now, as CONFIG GET gives it (nil: Redis not answering)
+  def redis_setting(key)
+    out = capture(:'redis-cli', '--raw', 'config', 'get', key, raise_on_non_zero_exit: false).lines.map(&:strip)
+    out.first == key ? out[1] : nil
+  end
+
+  # a redis.conf value as CONFIG GET gives it: a memory size in bytes (Redis's
+  # units: k 1000, kb 1024, m, mb, g, gb), anything else as it is
+  def redis_value(value)
+    number, unit = value.to_s.downcase.match(/\A(\d+)(k|kb|m|mb|g|gb)?\z/)&.captures
+    return value.to_s unless number
+    factor = { nil => 1, 'k' => 1000, 'kb' => 1024, 'm' => 1000**2, 'mb' => 1024**2, 'g' => 1000**3, 'gb' => 1024**3 }.fetch(unit)
+    (number.to_i * factor).to_s
+  end
+
   # a file on the server as text, with its last newline; nil when it isn't there
   def remote_text(path)
     return nil unless test("[ -f #{path} ]")
@@ -254,7 +269,10 @@ namespace :setup do
         sudo 'DEBIAN_FRONTEND=noninteractive apt-get -y install redis-server'
       end
       redis = { 'maxmemory' => fetch(:redis_maxmemory), 'maxmemory-policy' => 'allkeys-lru' }
-      unless redis.all? { |key, value| test("grep -qx '#{key} #{value}' /etc/redis/redis.conf") }
+      # (asked of Redis itself: its redis.conf is the redis user's alone, so
+      # a grep as the deploy user never found them, and every deploy rewrote
+      # it through sudo, the password asked, Redis restarted)
+      unless redis.all? { |key, value| redis_setting(key) == redis_value(value) }
         sudo redis.map { |key, value| "sed -i '/^#{key} /d' /etc/redis/redis.conf && echo '#{key} #{value}' >> /etc/redis/redis.conf" }.join(' && ') +
              ' && systemctl restart redis-server'
         info "#{server.hostname}: Redis #{redis.map { |key, value| "#{key} #{value}" }.join(', ')}"
