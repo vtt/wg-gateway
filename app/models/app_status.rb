@@ -14,7 +14,7 @@ module AppStatus
 
   def values
     { 'Branch' => git('rev-parse', '--abbrev-ref', 'HEAD'), 'Commit' => git('log', '--pretty=format:%h, %ar', '-1'), 'Released' => released,
-      'Rails' => Rails.version, 'Ruby' => RUBY_VERSION, 'Environment' => Rails.env }
+      'Rails' => Rails.version, 'Ruby' => RUBY_VERSION }
       .merge(processes).merge('Server memory' => server_memory).compact
   end
 
