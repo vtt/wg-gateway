@@ -1,0 +1,29 @@
+---
+title: When it doesn't connect
+parent: vpn
+order: 40
+icon: fa-stethoscope
+access: signed_in
+---
+<h3>No handshake in the WireGuard app</h3>
+<p>The device can't reach the exit node, or the node doesn't accept it.</p>
+<ul>
+<li>Check that your internet connection works without the VPN.</li>
+<li>Some networks (hotels, guest Wi-Fi, some workplaces) block WireGuard's UDP port. Try another network, such as your phone's mobile data.</li>
+<li>Try another exit node: the one you use may be down.</li>
+<li>On Home, check <strong>My tunnels</strong>: <strong>download again</strong> means your copy is out of date. If you used <strong>New keys</strong>, the old copy no longer connects.</li>
+<li>A device that is disabled or expired can't connect (see <a href="#help:vpn.devices">Devices and tunnels</a>). Ask an administrator.</li>
+<li>Make sure the same config isn't imported on two devices at once.</li>
+</ul>
+
+<h3>Connected, but a server doesn't answer</h3>
+<ul>
+<li>On Home, check that <strong>My access</strong> lists the server. If it doesn't, you don't have access to it: ask an administrator for the group that reaches its team.</li>
+<li>If it's listed but the tunnel says <strong>download again</strong>, your copy doesn't route it yet: download and import again.</li>
+<li>Use the address <strong>My access</strong> shows. A name may resolve to another address from where you are.</li>
+<li>A local network that uses the same addresses as the server (a home router on <code>10.0.0.x</code>, say) can hide it. Try from another network, and tell an administrator.</li>
+<li>The server itself must accept connections from the exit nodes: its own firewall may need to allow them.</li>
+</ul>
+
+<h3>Only some of my traffic goes through the VPN</h3>
+<p>That's by design: only the servers you've been granted go through it. Your web browsing and everything else goes out through your own connection, as without the VPN.</p>

@@ -1,0 +1,27 @@
+---
+title: Home
+parent: vpn
+order: 30
+icon: fa-home
+access: signed_in
+---
+<p><strong>Home</strong> is the dashboard you see after you sign in. It's for the members of the VPN's groups: someone in no such group has no Home.</p>
+
+<h3>For everyone</h3>
+<ul>
+<li><strong>My tunnels</strong>: each of your devices' tunnels, its exit node and address, when it last connected, and the traffic sent and received. <strong>download again</strong> in the <strong>Config</strong> column means the copy on that device lacks something: servers you've been given since, or changed settings (see <a href="#help:vpn.connecting">Connecting your devices</a>). It refreshes every minute.</li>
+<li><strong>My access</strong>: the servers you can reach now, the teams you reach them through, and their addresses. <em>"No access yet"</em> means you aren't in a group with an access route; ask an administrator.</li>
+</ul>
+
+<h3>For site admins</h3>
+<ul>
+<li><strong>Failed jobs</strong>: background jobs that failed, with their errors (a reminder email that couldn't be sent shows here). Failing jobs run again by themselves; dead ones need someone to fix the cause.</li>
+<li><strong>Exit nodes</strong>: each node, its endpoint, when it last synced, the devices <strong>Connected</strong> to it now (a handshake in the last three minutes) and any sync error. It refreshes every 30 seconds.</li>
+<li><strong>Version</strong>: the code running (branch, commit, when it was released), Rails and Ruby, and the server's processes and memory.</li>
+<li><strong>Services</strong>: this server's web server (Puma), background jobs (Skiplock), replicator, Redis, nginx and PostgreSQL: a ✓ when running, a ✗ and its state when not, and each one's version.</li>
+<li><strong>Background jobs</strong>: jobs waiting and the oldest wait, running, failing, dead, and processed today.</li>
+<li><strong>Replication</strong>: this node and its peers, how far behind each is, and open alerts (see <a href="#help:vs.replication">Replication</a>).</li>
+<li><strong>Sign-ins</strong>: sign-ins over the last day, active sessions, locked accounts and disabled users.</li>
+<li><strong>Database</strong>: the database's size and its largest tables.</li>
+</ul>
+<p>The admin widgets are about the exit node you're signed in to. Sign in to another node's site to see its own.</p>

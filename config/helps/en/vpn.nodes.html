@@ -1,0 +1,36 @@
+---
+title: Exit nodes
+parent: vpn.admin
+order: 40
+icon: fa-door-open
+target: Node
+---
+<p>The <strong>Exit nodes</strong> screen (<strong>VPN › Exit nodes</strong>) lists the VPN servers devices connect to. Each node runs this app with its own WireGuard interface; with several nodes, their databases replicate, so each can be managed from any other's site.</p>
+<p>A node's record is made the first time the node is set up on its machine. Afterwards, change its settings here.</p>
+
+<h3>The list</h3>
+<ul>
+<li><strong>Name</strong>: the node's name. It's also the tunnel's name in users' WireGuard apps, and the name of its <code>.conf</code> file.</li>
+<li><strong>Enabled</strong>: a disabled node's tunnels can't be downloaded.</li>
+<li><strong>Endpoint</strong> and <strong>Listen port</strong>: where devices connect, a public host name or address, and its UDP port.</li>
+<li><strong>Tunnel IPv4</strong> and <strong>Tunnel IPv6</strong>: the node's tunnel subnet, from which each device gets its address on this node.</li>
+<li><strong>Last synced</strong> and <strong>Sync error</strong>: when the node last applied its WireGuard peers and firewall rules, and the error if that failed.</li>
+<li><strong>Peers</strong>: the tunnels set up on it: one for every device and every server behind NAT, connected or not.</li>
+<li><strong>Connected</strong>: the peers connected now (a handshake in the last three minutes).</li>
+</ul>
+
+<h3>The settings</h3>
+<ul>
+<li><strong>Name</strong>: lowercase letters, digits and <code>_</code>, at most 15, as WireGuard needs for an interface name on every platform. Windows' reserved names (<code>con</code>, <code>aux</code>, <code>com1</code>…) are refused. It must match the name the app on that machine runs as. Renaming it renames the tunnel on devices only once they download again.</li>
+<li><strong>IPv4</strong> and <strong>IPv6</strong>: the node's public addresses: what servers see VPN users' connections come from, and allow in their firewalls.</li>
+<li><strong>Tunnel IPv4</strong> and <strong>Tunnel IPv6</strong>: give each node its own subnet, such as <code>10.100.0.0/16</code>, <code>10.101.0.0/16</code>, <code>10.102.0.0/16</code>. They can't overlap one another, a server's address or networks, or the replication network. They can't change while the node has peers.</li>
+<li><strong>DNS</strong>: DNS servers set on devices while connected through this node; empty to leave the devices' own.</li>
+<li><strong>MTU</strong>: leave it empty unless connections stall on some networks; then try <code>1380</code> or lower.</li>
+</ul>
+<p>Changing the endpoint, port, DNS or MTU changes every device's config: users are told to download again (see <a href="#help:vpn.connecting">Connecting your devices</a>).</p>
+
+<h3>Things to watch</h3>
+<ul>
+<li>A <strong>Sync error</strong>, or <strong>Last synced</strong> older than a few minutes: the node isn't applying changes. Home's <strong>Exit nodes</strong> widget shows the same for every node (see <a href="#help:vpn.home">Home</a>).</li>
+<li>A node is in every device's download. One that is gone for good should be deleted, so users aren't left trying it.</li>
+</ul>

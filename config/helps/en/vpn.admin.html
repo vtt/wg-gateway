@@ -1,0 +1,50 @@
+---
+title: Administering the VPN
+parent: vpn
+order: 50
+icon: fa-user-shield
+access: signed_in
+hide_empty: true
+---
+<p>The <strong>VPN</strong> menu holds what decides who reaches what: <strong>Teams</strong>, <strong>Servers</strong>, <strong>Access routes</strong> and <strong>Exit nodes</strong>. People are managed in <strong>Security</strong> (<a href="#help:vs.users">Users</a>, <a href="#help:vs.groups">Groups and members</a>).</p>
+
+<h3>The access model</h3>
+<p>Access always goes from a <strong>group</strong> to a <strong>team</strong>:</p>
+<pre>  user ─member of─▶ group ─access route─▶ team ─has─▶ servers</pre>
+<p>A user reaches a server when all of these hold:</p>
+<ul>
+<li>the user is enabled, and an enabled member of an enabled group;</li>
+<li>the group has an access route to the team that is enabled and within its start and expiry times;</li>
+<li>the team is enabled, and the server is enabled and in the team.</li>
+</ul>
+<p>There are no grants to a single user or a single server. To give one person one server, make a team holding that server and a group holding that person.</p>
+<p><strong>Seeing is not connecting.</strong> Permission grants decide what someone sees and manages in this app. Access routes decide what their devices can connect to. Being a site admin, or a group admin of <strong>VPN: Administrators</strong>, gives no tunnel access by itself: admins need to be in a group with an access route too.</p>
+
+<h3>The groups</h3>
+<ul>
+<li><strong>VPN: Administrators</strong> (made when the app is set up) may manage every team, server and access route. Its group admins manage the groups under it, and their members.</li>
+<li><strong>VPN Team: &lt;team&gt;</strong>, one per team, made by <strong>Create security group</strong> on the team (see <a href="#help:vpn.teams">Teams</a>). Its members see the team, its servers and its access routes, see Home, and reach the team's servers.</li>
+</ul>
+<p>To give someone access, add them to the team's group (<strong>Security › Groups</strong>, the group's <strong>Members</strong>). Their devices reach the new servers within a minute, once they download their config again (they're reminded by email).</p>
+
+<h3>Setting up access, step by step</h3>
+<ol>
+<li><strong>Servers › New</strong>: each server users must reach, by its address (see <a href="#help:vpn.servers">Servers</a>).</li>
+<li><strong>Teams › New</strong>: a team, such as "Accounting", then add its servers on the team's <strong>Servers</strong> (see <a href="#help:vpn.teams">Teams</a>).</li>
+<li>On the team's menu, <strong>Create security group</strong>: the group "VPN Team: Accounting", with its access route to the team.</li>
+<li>Add the people to the group.</li>
+<li>They add their devices and download their configs (see <a href="#help:vpn.connecting">Connecting your devices</a>).</li>
+</ol>
+
+<h3>How changes reach the exit nodes</h3>
+<p>Every exit node checks each minute whether anything that affects access has changed: a member added or removed, a route, a team, a server, a device. When something has, it rebuilds its WireGuard peers and its firewall rules within that minute. With several nodes, the change reaches the others through replication first. A node's <strong>Last synced</strong> and <strong>Sync error</strong> show how its last sync went (see <a href="#help:vpn.nodes">Exit nodes</a>).</p>
+<p>Taking access away works at once on the nodes: the firewall stops the traffic, whatever is in the user's config. Giving access needs the user's config to route the new servers, so they must download it again.</p>
+
+<h3>The pages</h3>
+<ul>
+<li><a href="#help:vpn.teams">Teams</a></li>
+<li><a href="#help:vpn.servers">Servers</a></li>
+<li><a href="#help:vpn.access_routes">Access routes</a></li>
+<li><a href="#help:vpn.nodes">Exit nodes</a></li>
+<li><a href="#help:vpn.nat">A network behind NAT</a></li>
+</ul>

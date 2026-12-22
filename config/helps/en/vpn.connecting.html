@@ -1,0 +1,84 @@
+---
+title: Connecting your devices
+parent: vpn
+order: 10
+icon: fa-plug
+access: signed_in
+---
+<p>Connecting takes three steps: add the device here, download its config, then import the config into the WireGuard app on the device. You do this once for each device. Do it again only when you're told to (see <strong>Downloading again</strong> below).</p>
+
+<h3>1. Add the device</h3>
+<ol>
+<li>Open <strong>Devices</strong> from the menu, and choose <strong>New</strong>.</li>
+<li>Give it a <strong>Name</strong> you'll recognize, such as <code>work-laptop</code> or <code>phone</code>. Your devices' names must differ from one another.</li>
+<li>Save. The device gets its own keys and an address on every exit node.</li>
+</ol>
+<p>Add a separate device for each phone, laptop or computer. Don't import one config on two devices: they would keep pushing each other off the tunnel. You may have up to 10 devices. Delete one you no longer use to make room.</p>
+
+<h3>2. Download its config</h3>
+<p>On the Devices screen, right-click the device (or open its menu) and choose <strong>Download all</strong>. You get a zip file named after the device, holding one <code>.conf</code> file per exit node, each named after its node (such as <code>helsinki.conf</code>).</p>
+<p>To get just one exit node's config, open the device's <strong>Tunnels</strong> and choose <strong>Download</strong> on that node's row.</p>
+<p>If you're told <em>"No access yet"</em>, you aren't in a group that reaches any server. Ask an administrator to add you to one, then download again.</p>
+<p class="has-text-danger">A config holds your device's private key. Don't share it, email it or keep it anywhere others can read it. If it gets out, use <strong>New keys</strong> on the device (see <a href="#help:vpn.devices">Devices and tunnels</a>) and download again.</p>
+
+<h3>3. Set up WireGuard on the device</h3>
+<p>Install the official WireGuard app from <a href="https://www.wireguard.com/install/" target="_blank" rel="noopener noreferrer">wireguard.com/install</a> or your device's app store. Each tunnel in the app is named after its exit node.</p>
+
+<h4>Windows</h4>
+<ol>
+<li>Install WireGuard for Windows and open it.</li>
+<li>Choose <strong>Import tunnel(s) from file</strong> and pick the zip file. It imports every tunnel in it at once.</li>
+<li>Select the exit node you want and choose <strong>Activate</strong>.</li>
+</ol>
+
+<h4>macOS</h4>
+<ol>
+<li>Install WireGuard from the Mac App Store and open it from the menu bar.</li>
+<li>Choose <strong>Import Tunnel(s) from File…</strong> and pick the zip file (or the <code>.conf</code> files). Allow it to add VPN configurations when macOS asks.</li>
+<li>Choose the exit node in the menu bar icon to connect.</li>
+</ol>
+
+<h4>iPhone and iPad</h4>
+<ol>
+<li>Install WireGuard from the App Store.</li>
+<li>Download the zip on the device (or send it there by AirDrop or the Files app), then in WireGuard tap <strong>+</strong> › <strong>Create from file or archive</strong> and pick it. Allow it to add VPN configurations.</li>
+<li>Turn on the exit node's switch.</li>
+</ol>
+
+<h4>Android</h4>
+<ol>
+<li>Install WireGuard from Google Play.</li>
+<li>Download the zip on the phone, then in WireGuard tap <strong>+</strong> › <strong>Import from file or archive</strong> and pick it.</li>
+<li>Turn on the exit node's switch, and allow the VPN connection when Android asks.</li>
+</ol>
+
+<h4>Linux</h4>
+<ol>
+<li>Install <code>wireguard-tools</code> (<code>sudo apt install wireguard-tools</code> on Debian or Ubuntu).</li>
+<li>Unzip it and copy the node's config into place: <code>sudo cp helsinki.conf /etc/wireguard/</code>.</li>
+<li>Connect with <code>sudo wg-quick up helsinki</code>, and disconnect with <code>sudo wg-quick down helsinki</code>. To connect at every boot: <code>sudo systemctl enable --now wg-quick@helsinki</code>.</li>
+</ol>
+<p>NetworkManager can also import it: <code>nmcli connection import type wireguard file helsinki.conf</code>.</p>
+
+<h3>Which exit node to use</h3>
+<p>Connect to <strong>one exit node at a time</strong>, usually the nearest. The WireGuard apps for Windows, macOS, iPhone, iPad and Android only let one tunnel be on at a time anyway. If a node is down, switch to another: every node reaches the same servers.</p>
+<p>A home or office network reached through the VPN (see <a href="#help:vpn.nat">A network behind NAT</a>) is reached through every node, so you can still use any of them.</p>
+
+<h3>Check that it works</h3>
+<ul>
+<li>In the WireGuard app, the tunnel shows a <strong>latest handshake</strong> a few seconds after you connect. No handshake at all means the device can't reach the exit node (see <a href="#help:vpn.troubleshooting">When it doesn't connect</a>).</li>
+<li>On <a href="#help:vpn.home">Home</a>, <strong>My tunnels</strong> shows the tunnel's <strong>Last connected</strong> time within about a minute, and <strong>My access</strong> lists the servers you can reach.</li>
+<li>Open one of those servers by its address, as you would on the office network.</li>
+</ul>
+
+<h3>Downloading again</h3>
+<p>The config on your device is a copy made when you downloaded it. It doesn't change by itself, so download and import it again when:</p>
+<ul>
+<li>you've been given <strong>more servers</strong> (a new group, or new servers in your teams): your copy doesn't route them yet;</li>
+<li>a tunnel's settings changed (its keys, an exit node's address or port, its DNS);</li>
+<li>a new exit node was added (it's in a new download only);</li>
+<li>you used <strong>New keys</strong> on the device.</li>
+</ul>
+<p>You'll know: <strong>My tunnels</strong> on Home says <strong>download again</strong> on the tunnel. When the device next connects with an out-of-date copy, you also get an email saying what changed (one email for each change).</p>
+<p>To replace the copy, first delete the old tunnels in the WireGuard app (disconnect, then remove each one named after an exit node), then import the new download as in step 3. On Linux, copy the new <code>.conf</code> over the old one, then <code>sudo wg-quick down helsinki</code> and <code>sudo wg-quick up helsinki</code> (or restart <code>wg-quick@helsinki</code>).</p>
+<p>Servers taken away from you need no new download: the exit nodes stop that traffic straight away.</p>

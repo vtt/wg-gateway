@@ -57,6 +57,9 @@ permissions, audit trail and replication) and skiplock (background jobs).
 - **Servers behind NAT:** a server's context menu adds its tunnel, edits the
   networks behind it, and downloads its configs; each node routes those
   networks into the tunnel. See [A network behind NAT](#a-network-behind-nat).
+- **Help pages** (`config/helps`): connecting devices on each platform, reaching
+  a home server, and administering teams, servers, access routes and exit
+  nodes; loaded at boot, shown in the app's Help.
 - **Pritunl import:** moves users, organizations' access, servers and routes
   over from a Pritunl `mongodump` (never its keys); a dry run by default.
 - **Capistrano deploy** for a fresh Debian or Ubuntu server: builds what it

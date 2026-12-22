@@ -1,0 +1,27 @@
+---
+title: The VPN
+order: 5
+icon: fa-network-wired
+access: signed_in
+---
+<p>This VPN lets you reach private servers from wherever you are. You add your devices (a laptop, a phone, a home machine), download a WireGuard config for each, and import it into the WireGuard app. Then you can reach the servers your groups have been given, and only those.</p>
+
+<h3>How it fits together</h3>
+<ul>
+<li><strong>Exit nodes</strong> are the VPN servers your devices connect to. There may be several, in different places. Each device gets one tunnel to every exit node, so you can use whichever is nearest or up. All the nodes apply the same rules.</li>
+<li><strong>Servers</strong> are what you reach through the VPN: a machine, or a network, by its address.</li>
+<li><strong>Teams</strong> group servers, such as everything one department looks after. A server can be in several teams.</li>
+<li><strong>Groups</strong> group people, and an <strong>access route</strong> gives a group a team. You reach a server when you're an enabled member of an enabled group that has an active access route to an enabled team the server is in.</li>
+</ul>
+<pre>  your device ──WireGuard──▶ exit node ──▶ the servers of your groups' teams</pre>
+<p>Only the servers you've been granted are sent through the VPN. All your other traffic (web browsing, your home network) goes out as usual.</p>
+
+<h3>The pages</h3>
+<ul>
+<li><a href="#help:vpn.connecting">Connecting your devices</a>: adding a device, downloading its config, and setting up WireGuard on Windows, macOS, Linux, iPhone, iPad and Android.</li>
+<li><a href="#help:vpn.home_server">Reaching your home server</a>: a machine at home, reached from your laptop through the VPN.</li>
+<li><a href="#help:vpn.devices">Devices and tunnels</a>: the Devices and Tunnels screens.</li>
+<li><a href="#help:vpn.home">Home</a>: the dashboard, with your access and tunnels.</li>
+<li><a href="#help:vpn.troubleshooting">When it doesn't connect</a>: what to check.</li>
+<li><a href="#help:vpn.admin">Administering the VPN</a>: teams, servers, access routes and exit nodes, for those who manage them.</li>
+</ul>

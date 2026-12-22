@@ -1,0 +1,28 @@
+---
+title: Servers
+parent: vpn.admin
+order: 20
+icon: fa-server
+target: Server
+---
+<p>The <strong>Servers</strong> screen (<strong>VPN › Servers</strong>) lists what users reach through the VPN. A server is reached only through the <a href="#help:vpn.teams">teams</a> it's in.</p>
+
+<h3>The list</h3>
+<ul>
+<li><strong>Name</strong> and <strong>Description</strong>.</li>
+<li><strong>Teams</strong>: the teams it's in; their access routes reach it.</li>
+<li><strong>Enabled</strong>: a disabled server is reached by nobody.</li>
+<li><strong>IPv4</strong> and <strong>IPv6</strong>: its address. A single host (<code>10.0.2.15</code>) or a whole network (<code>10.0.2.0/24</code>) to grant every address in it.</li>
+<li><strong>Tunnel (behind NAT)</strong>: for a server the exit nodes can't reach by its address (see <a href="#help:vpn.nat">A network behind NAT</a>).</li>
+</ul>
+
+<h3>Adding a server</h3>
+<ol>
+<li>Choose <strong>New</strong>. Give its <strong>Name</strong>, and its <strong>IPv4</strong> address, <strong>IPv6</strong> address or both.</li>
+<li>Save, then add it to a team: on the team's <strong>Servers</strong>, or on the server's <strong>Teams</strong>.</li>
+</ol>
+<p>The server sees VPN users' connections coming from the exit nodes. Where the exit node is on the same private network as the server, the connection comes from the node's address on that network; otherwise from the node's public address. If the server has a firewall of its own, allow the exit nodes' addresses through.</p>
+
+<h3>Addresses that are refused</h3>
+<p>A server's address can't be inside an exit node's tunnel subnet, nor inside the networks behind another server's tunnel: the nodes would send its traffic to the wrong place. The form says which node or server it clashes with.</p>
+<p>Prefer addresses users are unlikely to have at home. A server at <code>192.168.1.10</code> clashes with the many home routers that use <code>192.168.1.x</code>: users on such a network may not reach it.</p>

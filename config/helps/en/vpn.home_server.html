@@ -1,0 +1,83 @@
+---
+title: Reaching your home server
+parent: vpn
+order: 15
+icon: fa-house-user
+access: signed_in
+---
+<p>A machine at home (a Linux server, a NAS, a Raspberry Pi) can be reached from your laptop wherever you are, through the same VPN, without opening any port on your home router. The home server connects <em>out</em> to every exit node, like a device; your laptop connects to any exit node as usual, and the node passes your traffic into the home server's tunnel.</p>
+<pre>  laptop ──WireGuard──▶ exit node ◀──WireGuard── home server (connects out)</pre>
+<p>This page walks through it with an example: a home server reached at <code>192.168.201.1</code>. Steps 1 and 2 are for an administrator; you do the rest.</p>
+
+<h3>Choose the address you'll use</h3>
+<p>Your laptop sends to the VPN only the addresses the home server is given (its <strong>allowed IPs</strong>). They must not be addresses your laptop also finds on the networks it joins, or it would send that traffic to the wrong place. Most home and hotel networks use <code>192.168.0.x</code>, <code>192.168.1.x</code> or <code>10.0.0.x</code>, so:</p>
+<ul>
+<li><strong>Best:</strong> give the home server an extra address of its own, used only for the VPN, such as <code>192.168.201.1</code> (step 4). It works whatever your home network uses, and even when your laptop is at home.</li>
+<li><strong>Or</strong>, if your home network already uses an unusual range (<code>192.168.201.0/24</code>, say), use the server's own address there, or that whole network to reach other machines at home too (see <a href="#help:vpn.nat">A network behind NAT</a>).</li>
+</ul>
+
+<h3>1. The team and group (an administrator)</h3>
+<ol>
+<li><strong>VPN › Teams › New</strong>: a team for it, such as "Alex's home network".</li>
+<li>On the team's menu, <strong>Create security group</strong>, then add you, and only those who may reach your home server, to the group "VPN Team: Alex's home network".</li>
+</ol>
+<p>Keep the group small: whoever is in it may download the home server's tunnel config, which holds its private key.</p>
+
+<h3>2. The server and its tunnel (an administrator)</h3>
+<ol>
+<li><strong>VPN › Servers › New</strong>: a server such as <code>alex-home</code>, with <em>no</em> IPv4 or IPv6 address. Add it to the team (the server's <strong>Teams</strong>, or the team's <strong>Servers</strong>).</li>
+<li>On the server's menu, <strong>Add tunnel (behind NAT)</strong>.</li>
+<li>Then <strong>Edit tunnel (behind NAT)</strong>, and set <strong>Allowed IPs</strong> to <code>192.168.201.1/32</code>. Save.</li>
+</ol>
+
+<h3>3. Download the home server's tunnel (you)</h3>
+<p>On <strong>VPN › Servers</strong>, open the menu of your home server and choose <strong>Download tunnel</strong>. You get a zip with one <code>.conf</code> per exit node, each named after its node. Copy it to the home server, and keep it private.</p>
+
+<h3>4. Set up the home server (Linux)</h3>
+<ol>
+<li>Install WireGuard: <code>sudo apt install wireguard-tools</code>.</li>
+<li>Give it its VPN address, now and at every boot:
+<pre>sudo tee /etc/systemd/system/vpn-address.service &lt;&lt;'END'
+[Unit]
+Description=The address this machine is reached at through the VPN
+After=network.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/sbin/ip address replace 192.168.201.1/32 dev lo
+ExecStop=/usr/sbin/ip address del 192.168.201.1/32 dev lo
+
+[Install]
+WantedBy=multi-user.target
+END
+sudo systemctl enable --now vpn-address</pre></li>
+<li>Bring up <em>every</em> tunnel in the zip, and at every boot (one <code>wg-quick@</code> per exit node, by its name):
+<pre>unzip alex-home.zip -d vpn
+sudo cp vpn/*.conf /etc/wireguard/
+sudo chmod 600 /etc/wireguard/*.conf
+sudo systemctl enable --now wg-quick@node1 wg-quick@node2</pre></li>
+<li>Check: <code>sudo wg show</code> lists each tunnel with a <strong>latest handshake</strong>.</li>
+<li>If the server has a firewall, let the exit nodes' tunnel subnets in (ask an administrator for them: each exit node's <strong>Tunnel IPv4</strong>). For example, with ufw:
+<pre>sudo ufw allow from 10.100.0.0/16
+sudo ufw allow from 10.101.0.0/16</pre></li>
+</ol>
+<p><strong>Why every tunnel:</strong> your laptop may connect through any exit node, and each node can only pass your traffic into the home server's tunnel to <em>that</em> node. With all of them up, the home server is reached whichever node you use. They don't clash: each routes only its own node's tunnel subnet, and sets no DNS.</p>
+<p>The WireGuard apps for Windows and macOS run only one tunnel at a time, so the home server must run Linux (or be a router that runs several WireGuard interfaces: OpenWrt, pfSense, OPNsense).</p>
+
+<h3>5. Your laptop (and everyone else's)</h3>
+<ol>
+<li>On Home, <strong>My access</strong> now lists your home server. Your laptop's tunnels say <strong>download again</strong>: its copy doesn't route <code>192.168.201.1</code> yet.</li>
+<li>Download the laptop's config again (<strong>Devices</strong>, its menu, <strong>Download all</strong>), delete the old tunnels in the WireGuard app, and import the new ones (see <a href="#help:vpn.connecting">Connecting your devices</a>).</li>
+<li>Connect to any exit node and reach the home server at <code>192.168.201.1</code>: <code>ssh 192.168.201.1</code>, or <code>https://192.168.201.1</code> in a browser.</li>
+</ol>
+<p>Everyone else in the team's group does the same step 5 on their own devices. They get an email asking them to download again the next time they connect.</p>
+
+<h3>If it doesn't answer</h3>
+<ul>
+<li>On the home server, <code>sudo wg show</code>: every tunnel should have a recent handshake. None: check that it has internet access and that the services are running (<code>systemctl status wg-quick@node1</code>).</li>
+<li>On the home server, <code>ip address show dev lo</code> should list <code>192.168.201.1/32</code>.</li>
+<li>Your laptop's tunnel must be a fresh download: <strong>My tunnels</strong> on Home shouldn't say <strong>download again</strong>.</li>
+<li>Its firewall must let in the exit nodes' tunnel subnets (step 4).</li>
+<li>If the home server was offline a while, its tunnels reconnect by themselves within a minute of it being back.</li>
+</ul>

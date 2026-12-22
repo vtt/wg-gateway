@@ -1,0 +1,20 @@
+---
+title: Access routes
+parent: vpn.admin
+order: 30
+icon: fa-user-lock
+target: AccessRoute
+---
+<p>The <strong>Access routes</strong> screen (<strong>VPN › Access routes</strong>) lists the grants: each gives a <strong>group</strong> a <strong>team</strong>. The group's enabled members reach every enabled server in the team, including servers added to it later.</p>
+
+<h3>The fields</h3>
+<ul>
+<li><strong>Team</strong> and <strong>Group</strong>: what is granted, and to whom.</li>
+<li><strong>Enabled</strong>: turn it off to pause the grant without deleting it.</li>
+<li><strong>Starts at</strong> and <strong>Expires at</strong>: when the grant begins and ends; empty for no limit. Use them for a contractor or a temporary project. The exit nodes start and stop the access within a minute of those times.</li>
+<li><strong>Description</strong>: why it was granted, for whoever looks later.</li>
+</ul>
+
+<h3>Making one</h3>
+<p>The quickest way is from the team: <strong>Create security group</strong> makes the team's own group with its route, and <strong>Add access route</strong> grants the team to a group that already exists (see <a href="#help:vpn.teams">Teams</a>). Or choose <strong>New</strong> here and pick both.</p>
+<p>Deleting a route, disabling it, or its expiry takes the access away at once on every exit node; nobody needs to download anything. Every change is kept in the record's history (see <a href="#help:vs.audits">Audits</a>).</p>

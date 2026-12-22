@@ -1,0 +1,37 @@
+---
+title: Teams
+parent: vpn.admin
+order: 10
+icon: fa-sitemap
+target: Team
+---
+<p>The <strong>Teams</strong> screen (<strong>VPN › Teams</strong>) lists the teams: sets of servers that are granted together, such as everything one department or project uses.</p>
+
+<h3>The list</h3>
+<ul>
+<li><strong>Name</strong> and <strong>Description</strong>.</li>
+<li><strong>Enabled</strong>: a disabled team grants nothing. Its access routes stay, and work again when it's enabled.</li>
+<li><strong>Servers</strong>: its servers. The count opens them, to add or remove servers (see <a href="#help:vs.nested">Nested screens</a>).</li>
+<li><strong>Access routes</strong>: the groups that reach it.</li>
+</ul>
+<p>A server can be in several teams, and is reached through any of them. A server in no team is reached by nobody.</p>
+
+<h3>Making a team</h3>
+<ol>
+<li>Choose <strong>New</strong>, give its <strong>Name</strong> and a <strong>Description</strong>, and save.</li>
+<li>Open its <strong>Servers</strong> and add each server with <strong>New</strong>. A server added later is reached at once by the groups with a route to the team.</li>
+<li>On its menu, choose <strong>Create security group</strong>.</li>
+</ol>
+
+<h3>Create security group</h3>
+<p>On a team's menu, <strong>Create security group</strong> makes, in one step:</p>
+<ul>
+<li>the group <strong>VPN Team: &lt;team&gt;</strong>, under <strong>VPN: Administrators</strong>;</li>
+<li>its permission to read the team, its servers and their access routes, and the dashboard (Home);</li>
+<li>an access route from the group to the team.</li>
+</ul>
+<p>If the group already exists, you're told so and nothing changes. After a team is renamed, its group keeps the old name: rename the group too if you like.</p>
+<p>Then add the people to the group (<strong>Security › Groups</strong>, its <strong>Members</strong>). Making groups needs the right to create groups under <strong>VPN: Administrators</strong>: a site admin, or one of its group admins.</p>
+
+<h3>Add access route</h3>
+<p>To give the team to another group that already exists (a department's group, say), choose <strong>Add access route</strong> on its menu, and pick the group, and its start and expiry times if any (see <a href="#help:vpn.access_routes">Access routes</a>). That group's members reach the servers. They don't see the team here unless the group is also given read on it, and they have no Home unless it holds the <code>dashboard</code> permission (see <a href="#help:vs.permissions">Permission grants</a>).</p>

@@ -1,0 +1,36 @@
+---
+title: A network behind NAT
+parent: vpn.admin
+order: 50
+icon: fa-project-diagram
+target: Server
+---
+<p>Some servers can't be reached by the exit nodes: a machine in a home or small office, behind a router with no port open. Such a server runs WireGuard itself and connects <em>out</em> to every exit node. Users then reach it, and the networks behind it, through whichever node they're connected to.</p>
+
+<p>For one person's home server, reached from their laptop, <a href="#help:vpn.home_server">Reaching your home server</a> walks through it all, the owner's side included.</p>
+
+<h3>Keep it to its owner</h3>
+<p>Like any server, it's reached through its teams, and whoever reaches it may download its tunnel config, private key included. Give it a team of its own, whose group holds only the people who run that machine, and grant the team to others separately if they should reach it.</p>
+
+<h3>Setting it up</h3>
+<ol>
+<li><strong>Teams › New</strong>: a team such as "Home network", then <strong>Create security group</strong> on it, and add its owner to the group.</li>
+<li><strong>Servers › New</strong>: a server such as "home-server", with <em>no</em> address, and add it to that team.</li>
+<li>On the server's menu, <strong>Add tunnel (behind NAT)</strong>.</li>
+<li>Then <strong>Edit tunnel (behind NAT)</strong>, and set its <strong>Allowed IPs</strong>: the networks behind it that users may reach. Leave it empty to reach the machine alone, at its tunnel addresses.</li>
+<li>The owner chooses <strong>Download tunnel</strong> on the server's menu: a zip with one <code>.conf</code> per exit node.</li>
+<li>On the machine (Linux), bring all of them up together, so users reach it through whichever node they use:
+<pre>sudo cp *.conf /etc/wireguard/
+sudo systemctl enable --now wg-quick@node1 wg-quick@node2</pre>
+(one <code>wg-quick@</code> per exit node, by its name). They don't clash: each routes only its own node's tunnel subnet.</li>
+<li>If the networks behind it are other machines, let it forward to them and masquerade the tunnels' traffic:
+<pre>echo 'net.ipv4.ip_forward = 1' | sudo tee /etc/sysctl.d/90-vpn.conf
+sudo sysctl -p /etc/sysctl.d/90-vpn.conf
+sudo iptables -t nat -A POSTROUTING -s 10.100.0.0/16 -d 192.168.201.0/24 -j MASQUERADE</pre>
+(one rule for each node's tunnel subnet, to the networks behind it).</li>
+<li>Users with access download their devices' configs again: those now route the networks too. They're reminded by email when they next connect.</li>
+</ol>
+<p>The WireGuard apps for Windows, macOS and phones run one tunnel at a time, which isn't enough here: use Linux, or a router that runs several WireGuard interfaces (OpenWrt, pfSense, OPNsense).</p>
+
+<h3>Choosing the allowed IPs</h3>
+<p>Prefer single hosts (<code>192.168.201.10/32</code>) or an unusual range. A common one such as <code>192.168.1.0/24</code> or <code>192.168.0.0/24</code> clashes with users' own home networks: their devices would send that traffic to the VPN instead of their own printer or router. They can't overlap an exit node's tunnel subnet, another server's address, or another tunnel's networks; the form says what they clash with.</p>
