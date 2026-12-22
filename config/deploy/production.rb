@@ -1,3 +1,4 @@
+server '135.181.179.236', port: 2200, user: 'vpn', roles: %i[app db web], vs_node: 'node1', mesh: '10.77.0.1', vpn: { name: 'helsinki', endpoint: '135.181.179.236', port: 55001, tunnel_ipv4: '10.102.0.0/16', ipv4: '135.181.179.236', dns: %w[1.1.1.1] }
 # The exit nodes, one line each (a brand new Debian or Ubuntu server; user: a
 # sudo user there, its password asked once a run):
 #
@@ -24,7 +25,7 @@
 #   ntp:      :hetzner, :aws or [servers] (detected otherwise)
 #
 # server 'node1.vpn.example.org', user: 'vpn', roles: %i[app db web], vs_node: 'node1', mesh: '10.77.0.1',
-#        vpn: { name: 'helsinki', endpoint: 'node1.vpn.example.org', port: 51821, tunnel_ipv4: '10.100.0.0/16', ipv4: '203.0.113.10', dns: %w[1.1.1.1] }
+#        vpn: { name: 'helsinki', endpoint: 'node1.vpn.example.org', port: 51821, tunnel_ipv4: '10.100.0.0/16', ipv4: '203.0.113.10', dns: %w[1.1.1.1]}
 # server 'node2.vpn.example.org', user: 'vpn', roles: %i[app db web], vs_node: 'node2', mesh: '10.77.0.2',
 #        vpn: { name: 'falkenstein', endpoint: 'node2.vpn.example.org', port: 51821, tunnel_ipv4: '10.101.0.0/16', ipv4: '203.0.113.20', dns: %w[1.1.1.1] }
 # server 'node3.vpn.example.org', user: 'vpn', roles: %i[app db web], vs_node: 'node3', mesh: '10.77.0.3',
