@@ -258,6 +258,40 @@ namespace :setup do
     [ key.to_pem, cert.to_pem ]
   end
 
+  # Puma's config (shared/puma.rb): one process (skiplock's jobs in it), its
+  # socket for nginx, and hot restarts (pumactl restart: re-executed as
+  # `bundle exec puma` from current, the new release's bundle)
+  def puma_config
+    deploy_to = fetch(:deploy_to)
+    <<~PUMA
+      #!/usr/bin/env puma
+      directory '#{deploy_to}/current'
+      rackup '#{deploy_to}/current/config.ru'
+      environment '#{fetch :stage}'
+      pidfile '#{deploy_to}/shared/tmp/pids/puma.pid'
+      state_path '#{deploy_to}/shared/tmp/pids/puma.state'
+      stdout_redirect '#{deploy_to}/shared/log/puma.access.log', '#{deploy_to}/shared/log/puma.error.log', true
+      threads #{fetch(:puma_threads).join(',')}
+      bind 'unix://#{deploy_to}/shared/tmp/sockets/puma.sock'
+      workers #{fetch(:puma_workers)}
+      restart_command 'bundle exec puma'
+      prune_bundler
+      before_restart do
+        ENV['BUNDLE_GEMFILE'] = ''
+      end
+      # this node's WireGuard interface and rules as soon as it's up (config/puma.rb's)
+      after_booted do
+        Rails.application.executor.wrap { NodeSyncJob.request }
+      rescue StandardError => e
+        Rails.logger.error("Boot sync not requested: \#{e.class}: \#{e.message}")
+      end
+    PUMA
+  end
+
+  # what older templates wrote, replaced as they are (only before_restart's
+  # old name, on_restart, differs)
+  PUMA_CONFIG_OLD = ->(config) { [ config.sub('before_restart do', 'on_restart do').strip ] }
+
   # systemd units: Puma, and the replicator (started only where
   # replication.yml has a section for the stage: vue_scaffold's
   # replicator.cap); written when they differ (enabled when new)
@@ -506,33 +540,19 @@ namespace :setup do
       unless test("[ -f #{shared}/config/skiplock.yml ]")
         upload!('config/skiplock.yml.example', "#{shared}/config/skiplock.yml")
       end
-      unless test("[ -f #{shared}/puma.rb ]")
-        deploy_to = fetch(:deploy_to)
-        puma = <<~PUMA
-          #!/usr/bin/env puma
-          directory '#{deploy_to}/current'
-          rackup '#{deploy_to}/current/config.ru'
-          environment '#{fetch :stage}'
-          pidfile '#{deploy_to}/shared/tmp/pids/puma.pid'
-          state_path '#{deploy_to}/shared/tmp/pids/puma.state'
-          stdout_redirect '#{deploy_to}/shared/log/puma.access.log', '#{deploy_to}/shared/log/puma.error.log', true
-          threads #{fetch(:puma_threads).join(',')}
-          bind 'unix://#{deploy_to}/shared/tmp/sockets/puma.sock'
-          workers #{fetch(:puma_workers)}
-          restart_command 'bundle exec puma'
-          prune_bundler
-          on_restart do
-            ENV['BUNDLE_GEMFILE'] = ''
-          end
-          # this node's WireGuard interface and rules as soon as it's up (config/puma.rb's)
-          after_booted do
-            Rails.application.executor.wrap { NodeSyncJob.request }
-          rescue StandardError => e
-            Rails.logger.error("Boot sync not requested: \#{e.class}: \#{e.message}")
-          end
-        PUMA
-        info "Creating #{shared}/puma.rb ..."
-        upload!(StringIO.new(puma), "#{shared}/puma.rb")
+      # puma.rb: the template's, written when it differs (the one an older
+      # template wrote replaced; one edited there kept, the template's beside
+      # it as puma.rb.new, unless FORCE=1); in use from the restart on
+      puma_rb = "#{shared}/puma.rb"
+      config = puma_config
+      previous = remote_text(puma_rb)
+      if previous && previous.strip != config.strip && !PUMA_CONFIG_OLD.call(config).include?(previous.strip) && ENV['FORCE'] != '1'
+        upload!(StringIO.new(config), "#{puma_rb}.new")
+        warn "#{puma_rb} differs from the template: kept as it is. The template's is #{puma_rb}.new (diff them); FORCE=1 replaces it."
+      elsif previous.to_s.strip != config.strip
+        execute :cp, '-p', puma_rb, "#{puma_rb}.#{Time.now.strftime('%Y%m%d%H%M%S')}" if previous
+        info "#{previous ? 'Updating' : 'Creating'} #{puma_rb} ..."
+        upload!(StringIO.new(config), puma_rb)
       end
     end
   end
