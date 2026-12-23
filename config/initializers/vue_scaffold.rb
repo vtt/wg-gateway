@@ -90,7 +90,7 @@ Rails.application.config.to_prepare do
       end
 
       # (the middle, above My access)
-      d.table('Exit nodes', id: 'exit_nodes', order: 35, refresh: 30, admin: true,
+      d.table('Exit nodes', id: 'exit_nodes', order: 5, refresh: 30, admin: true,
               columns: [ 'Node', 'Endpoint', 'Synced', 'Connected', 'Error' ]) do
         connected = Node.connected_counts
         Node.order(:name).map do |node|
