@@ -213,10 +213,6 @@ namespace :setup do
         location = /502.html {
           keepalive_timeout 0;
         }
-        # the site's front page: the app's, under /admin
-        location = / {
-          return 301 https://$host/admin;
-        }
         # Vite's build: names carry their content's hash, so never stale
         location ^~ /vite/assets/ {
           add_header Cache-Control "public, max-age=31536000, immutable";

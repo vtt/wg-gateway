@@ -17,6 +17,11 @@ class HomeTest < ScaffoldTestCase
     @phone = @john.wireguard_configs.create!(name: 'phone')
   end
 
+  test 'the site\'s front page leads to the app' do
+    get '/'
+    assert_redirected_to '/admin'
+  end
+
   test 'Home is for the users in a group holding the dashboard: no VPN: Users, none for a user in no group' do
     assert_not VueScaffold::Group.exists?(name: 'VPN: Users')
     assert @john.site_permission?('dashboard')
