@@ -26,10 +26,10 @@ class TeamPermissionsTest < ScaffoldTestCase
     grant(@ops, @web, @db)
     VueScaffold::Membership.create!(group: @ops, user: @alice)
     sign_in(@alice, PASSWORD)
-    assert_equal %w[db web], labels(scaffold(:get, '/en/admin/teams')).sort
-    assert_equal %w[app1 pg1], labels(scaffold(:get, '/en/admin/servers')).sort
+    assert_equal %w[db web], labels(scaffold(:get, '/en/teams')).sort
+    assert_equal %w[app1 pg1], labels(scaffold(:get, '/en/servers')).sort
 
-    update = scaffold(:put, "/en/admin/servers/#{@app1.id}", { name: 'renamed', lock_version: @app1.lock_version })
+    update = scaffold(:put, "/en/servers/#{@app1.id}", { name: 'renamed', lock_version: @app1.lock_version })
     assert_includes [ 403, 404 ], update.status
     assert_equal 'app1', @app1.reload.name
   end
@@ -40,13 +40,13 @@ class TeamPermissionsTest < ScaffoldTestCase
     grant(dev, @web)
     VueScaffold::Membership.create!(group: dev, user: @alice)
     sign_in(@alice, PASSWORD)
-    assert_equal %w[web], labels(scaffold(:get, '/en/admin/teams'))
+    assert_equal %w[web], labels(scaffold(:get, '/en/teams'))
   end
 
   test 'not a member: none of it' do
     grant(@ops, @web)
     sign_in(@alice, PASSWORD)
-    assert_equal 403, scaffold(:get, '/en/admin/servers').status
+    assert_equal 403, scaffold(:get, '/en/servers').status
   end
 
   test 'a team deleted takes the groups\' permissions on it, never the groups' do
@@ -64,15 +64,15 @@ class TeamPermissionsTest < ScaffoldTestCase
 
     VueScaffold::Membership.create!(group: admins, user: @alice)
     sign_in(@alice, PASSWORD)
-    assert_equal %w[cache db web], labels(scaffold(:get, '/en/admin/teams')).sort
-    assert_equal %w[app1 lone pg1 redis1], labels(scaffold(:get, '/en/admin/servers')).sort, 'every server, one in no team too'
-    assert_equal 201, scaffold(:post, '/en/admin/servers', { name: 'app2', ipv4: '203.0.113.12' }).status
+    assert_equal %w[cache db web], labels(scaffold(:get, '/en/teams')).sort
+    assert_equal %w[app1 lone pg1 redis1], labels(scaffold(:get, '/en/servers')).sort, 'every server, one in no team too'
+    assert_equal 201, scaffold(:post, '/en/servers', { name: 'app2', ipv4: '203.0.113.12' }).status
     app2 = Server.find_by!(name: 'app2')
-    link = scaffold(:post, '/en/admin/team_servers', { team_id: @web.id, server_id: app2.id })
+    link = scaffold(:post, '/en/team_servers', { team_id: @web.id, server_id: app2.id })
     assert_equal 201, link.status, link.body.except('_navbar_', '_i18n_').inspect[0, 400]
     assert_equal %w[app1 app2], @web.servers.order(:name).pluck(:name)
     assert_equal 201, scaffold(:post, Team.vs_member_path('add_access_route', id: @web.id), { group_id: @ops.id, enabled: true }).status
-    assert_equal 201, scaffold(:post, '/en/admin/teams', { name: 'mail' }).status
+    assert_equal 201, scaffold(:post, '/en/teams', { name: 'mail' }).status
   end
 
   test 'seeding is idempotent' do
@@ -103,8 +103,8 @@ class TeamPermissionsTest < ScaffoldTestCase
     VueScaffold::Membership.create!(group:, user: @alice)
     assert_equal %w[app1], @alice.accessible_servers.pluck(:name), 'its members reach the team\'s servers'
     sign_in(@alice, PASSWORD)
-    assert_equal %w[web], labels(scaffold(:get, '/en/admin/teams'))
-    assert_equal %w[app1], labels(scaffold(:get, '/en/admin/servers'))
+    assert_equal %w[web], labels(scaffold(:get, '/en/teams'))
+    assert_equal %w[app1], labels(scaffold(:get, '/en/servers'))
   end
 
   test 'Create security group: VPN: Administrators\' group admins may; their plain members and other users may not' do

@@ -17,9 +17,17 @@ class HomeTest < ScaffoldTestCase
     @phone = @john.wireguard_configs.create!(name: 'phone')
   end
 
-  test 'the site\'s front page leads to the app' do
-    get '/'
-    assert_redirected_to '/admin'
+  test 'the app at the site\'s root; the old /admin links lead to the same place' do
+    assert_equal '', VueScaffold.config.mount_path
+    { '/admin' => '/', '/admin/' => '/', '/en/admin' => '/en', '/admin/wireguard_configs' => '/wireguard_configs',
+      '/en/admin/wireguard_configs' => '/en/wireguard_configs',
+      '/admin/sessions/authorize?code=abc&state=xyz' => '/sessions/authorize?code=abc&state=xyz' }.each do |old, new|
+      get old
+      assert_response :moved_permanently, old
+      assert_equal "http://www.example.com#{new}", response.location, old
+    end
+    get '/up'
+    assert_response :success
   end
 
   test 'Home is for the users in a group holding the dashboard: no VPN: Users, none for a user in no group' do

@@ -8,7 +8,8 @@
 # Each top-level key is a provider's key (what the sign-in links name).
 # Settings: issuer, client_id, client_secret, scope (default "openid email
 # profile"), redirect_uri (default this request's host +
-# /admin/sessions/authorize; %{host}: the request's host), token_auth,
+# /sessions/authorize; %{host}: the request's host; one registered
+# before the app moved to the root, /admin/sessions/authorize, still works), token_auth,
 # params, leeway, label (a translation key, or the text), icon, keep_claims,
 # and this server's defaults for signup, accept_unverified_email,
 # link_email, email_claim. Register the redirect URI with the provider.
@@ -21,7 +22,7 @@ microsoft: # an Entra ID tenant (Office 365)
   client_id: <%= Rails.application.credentials.dig(:sso, :microsoft, :client_id) %>
   client_secret: <%= Rails.application.credentials.dig(:sso, :microsoft, :client_secret) %>
   scope: openid email profile
-  redirect_uri: https://%{host}/admin/sessions/authorize
+  redirect_uri: https://%{host}/sessions/authorize
   link_email: email
   # Entra ID sends no email_verified, so its email is used only when
   # accepted: safe with the issuer naming your tenant (no other tenant's
@@ -34,7 +35,7 @@ identity: # any OpenID Connect provider
   issuer: https://identity.example.org
   client_id: <%= Rails.application.credentials.dig(:sso, :identity, :client_id) %>
   client_secret: <%= Rails.application.credentials.dig(:sso, :identity, :client_secret) %>
-  redirect_uri: https://%{host}/admin/sessions/authorize
+  redirect_uri: https://%{host}/sessions/authorize
   link_email: email # (the app's default too: config/initializers/vue_scaffold.rb)
   # a provider that sends no email_verified: its email used only when accepted
   # accept_unverified_email: true

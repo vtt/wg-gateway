@@ -26,7 +26,7 @@ class ConfigReminderTest < ActiveSupport::TestCase
     assert_equal [ 'alice@example.invalid' ], mail.to
     assert_match 'Download your VPN config for laptop again', mail.subject
     assert_match 'not downloaded from this site', mail.text_part.body.to_s
-    assert_match %r{https://[^/]+/en/admin/wireguard_configs}, mail.text_part.body.to_s
+    assert_match %r{https://[^/]+/en/wireguard_configs}, mail.text_part.body.to_s
 
     assert_no_emails { connect } # (connected again: told already)
   end

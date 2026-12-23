@@ -1,6 +1,8 @@
 # Where the gem's screens live (default '/admin'; '/' for the site's root).
-# Read when routes are drawn, so set here rather than in to_prepare.
-# VueScaffold.config.mount_path = '/admin'
+# Read when routes are drawn, so set here rather than in to_prepare. The
+# site's root: everyone here uses it, not only admins (the old /admin links
+# redirected: config/routes.rb).
+VueScaffold.config.mount_path = '/'
 
 # The PostgreSQL role replication peers log in as, the same on every node:
 # this app's own, not the gem's default vs_peer that other apps on a shared
@@ -33,7 +35,7 @@ Rails.application.config.to_prepare do
     # config.ip2location = ->(ip) { IpLocation.lookup(ip) }
 
     # Single sign-on with any OpenID Connect provider (README: Single sign-on).
-    # Register https://<your host>/admin/sessions/authorize as the redirect URI
+    # Register https://<your host>/sessions/authorize as the redirect URI
     # (the mount path, then sessions/authorize).
     # config.sso = VueScaffold::SSO::OpenIDConnect.new(
     #   issuer: 'https://login.example.com',

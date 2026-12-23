@@ -5,8 +5,8 @@ require 'test_helper'
 # and the form. And Add access route, the teams' action (servers have none).
 class AccessRouteFormTest < ScaffoldTestCase
   PASSWORD = 'Secret-pass-123'
-  NEW = '/en/admin/access_routes/new'
-  LIST = '/en/admin/access_routes'
+  NEW = '/en/access_routes/new'
+  LIST = '/en/access_routes'
 
   setup do
     @admin = VueScaffold::User.create!(login: 'root', name: 'Root', email: 'root@example.invalid', password: PASSWORD, admin: true)
@@ -51,9 +51,9 @@ class AccessRouteFormTest < ScaffoldTestCase
   end
 
   test 'Add access route on a team: its row\'s action, a grant of that team to a group; servers have none' do
-    row = scaffold(:get, '/en/admin/teams').body.dig('_scaffold_', 'items').find { it['id'] == @web.id }
+    row = scaffold(:get, '/en/teams').body.dig('_scaffold_', 'items').find { it['id'] == @web.id }
     assert row['_actions_']['add_access_route']
-    server_row = scaffold(:get, '/en/admin/servers').body.dig('_scaffold_', 'items').find { it['id'] == @app1.id }
+    server_row = scaffold(:get, '/en/servers').body.dig('_scaffold_', 'items').find { it['id'] == @app1.id }
     assert_not server_row['_actions_'].key?('add_access_route')
 
     path = Team.vs_member_path('add_access_route', id: @web.id)

@@ -3,7 +3,7 @@ require 'test_helper'
 # The Devices screen (WireguardConfig), its Tunnels (WireguardPeer) and their download.
 class DevicesTest < ScaffoldTestCase
   PASSWORD = 'Secret-pass-123'
-  DEVICES = '/en/admin/wireguard_configs'
+  DEVICES = '/en/wireguard_configs'
 
   setup do
     @hub1 = Node.create!(name: 'hub1', endpoint: 'hub1.example.org', tunnel_ipv4: '10.10.0.0/24', dns: [ '10.10.0.1' ])
@@ -85,7 +85,7 @@ class DevicesTest < ScaffoldTestCase
 
   test 'a device\'s tunnels, nested' do
     sign_in(@alice, PASSWORD)
-    result = scaffold(:get, '/en/admin/wireguard_peers', { _nesting_: { parent: 'WireguardConfig', parent_id: @laptop.id, association: 'wireguard_peers' } })
+    result = scaffold(:get, '/en/wireguard_peers', { _nesting_: { parent: 'WireguardConfig', parent_id: @laptop.id, association: 'wireguard_peers' } })
     assert_equal 200, result.status, result.body.inspect
     assert_equal 2, result.body.dig('_scaffold_', 'items').size
   end
@@ -203,7 +203,7 @@ class DevicesTest < ScaffoldTestCase
 
   test 'an admin simulating a user sees and makes devices as that user' do
     sign_in(@admin, PASSWORD)
-    assert_equal 200, scaffold(:post, "/en/admin/users/#{@alice.id}/simulate").status
+    assert_equal 200, scaffold(:post, "/en/users/#{@alice.id}/simulate").status
 
     assert_equal [ 'laptop' ], names(scaffold(:get, DEVICES))
     assert_equal 201, scaffold(:post, DEVICES, { name: 'tablet', persistent_keepalive: 25 }).status
@@ -220,7 +220,7 @@ class DevicesTest < ScaffoldTestCase
     assert_nil home.reload.wireguard_config
 
     sign_in(@admin, PASSWORD)
-    row = -> { scaffold(:get, '/en/admin/servers').body.dig('_scaffold_', 'items').find { it['id'] == home.id } }
+    row = -> { scaffold(:get, '/en/servers').body.dig('_scaffold_', 'items').find { it['id'] == home.id } }
     assert row.call['_actions_']['add_tunnel']
     assert_nil row.call.dig('wireguard_config', 'link'), 'nothing to open yet'
 
@@ -255,7 +255,7 @@ class DevicesTest < ScaffoldTestCase
     zip = WireguardConfig.vs_member_path('download_all', id: tunnel.id)
 
     sign_in(@bob, PASSWORD)
-    row = scaffold(:get, '/en/admin/servers').body.dig('_scaffold_', 'items').find { it['id'] == home.id }
+    row = scaffold(:get, '/en/servers').body.dig('_scaffold_', 'items').find { it['id'] == home.id }
     assert row['_actions_']['download_tunnel'], 'on its context menu'
     ready = scaffold(:get, Server.vs_member_path('download_tunnel_ready', id: home.id))
     assert_equal zip, ready.body['url']
@@ -313,7 +313,7 @@ class DevicesTest < ScaffoldTestCase
     @laptop.wireguard_peers.find_by!(node: @hub1).update_columns(last_handshake_at: 30.seconds.ago)
     @phone.wireguard_peers.find_by!(node: @hub1).update_columns(last_handshake_at: 10.minutes.ago) # (gone: not connected)
     sign_in(@admin, PASSWORD)
-    result = scaffold(:get, '/en/admin/nodes')
+    result = scaffold(:get, '/en/nodes')
     assert_equal 200, result.status, result.body.inspect
     connected = result.body.dig('_scaffold_', 'items').to_h { [ it['name']['value'], it['connected']['value'] ] }
     assert_equal({ 'hub1' => 1, 'hub2' => 0 }, connected)

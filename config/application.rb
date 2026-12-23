@@ -44,7 +44,7 @@ module VPN
     config.generators.system_tests = nil
     config.cache_store = :redis_cache_store, { url: "redis://localhost:6379/0" }
     config.active_job.queue_adapter = :skiplock
-    config.action_cable.mount_path = nil # vue_scaffold mounts it under /admin (config.cable_path: /admin/ws)
+    config.action_cable.mount_path = nil # vue_scaffold mounts it (config.cable_path: /ws)
     config.i18n.default_locale = :en
     config.action_mailer.delivery_method = :sendmail
     config.active_record.dump_schema_after_migration = false

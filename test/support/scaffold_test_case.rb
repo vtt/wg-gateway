@@ -4,7 +4,7 @@ class ScaffoldTestCase < ActionDispatch::IntegrationTest
   Result = Struct.new(:status, :body)
 
   def sign_in(user, password)
-    post '/en/admin/sessions', params: { login: user.login, password: password }, as: :json
+    post '/en/sessions', params: { login: user.login, password: password }, as: :json
     assert_response :ok
   end
 
