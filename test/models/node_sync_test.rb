@@ -90,7 +90,7 @@ class NodeSyncTest < ActiveSupport::TestCase
 
   test 'the access list: two sets per team, a rule each way, and the rest dropped' do
     nft = sync.nft_rules
-    web = nft.lines.index { it.include?('comment "web"') && it.include?('iifname') }
+    web = nft.lines.index { it.include?('comment "web"') && it.include?('iifname') && it.include?('_reached') }
     assert web, 'a rule for the team web'
     set_of = ->(name) { nft[/set #{name} \{.*?\n  \}/m] }
     devices, reached = nft.lines[web][/saddr @(\S+) ip daddr @(\S+)/, 1], nft.lines[web][/daddr @(\S+) meta/, 1]
@@ -110,6 +110,26 @@ class NodeSyncTest < ActiveSupport::TestCase
     assert_includes v4, '-A WG-VPN-INPUT -d 10.10.0.1/32 -p udp --dport 53 -j ACCEPT' # (its own address is a DNS server)
     assert_includes v4, '-A WG-VPN-POSTROUTING -s 10.10.0.0/24 ! -o wg-vpn -j MASQUERADE'
     refute_includes sync.rules(6), '--dport 53', 'its IPv6 address isn\'t in its dns list'
+  end
+
+  test 'the node itself: a team reaches it only at a server\'s own address, never through a network' do
+    nft = sync.nft_rules
+    input = nft[/chain input \{.*?\n  \}/m]
+    web = input.lines.find { it.include?('comment "web"') }
+    assert web, 'the team web: its server\'s address'
+    devices, hosts = web[/saddr @(\S+)/, 1], web[/daddr @(\S+)/, 1]
+    set_of = ->(name) { nft[/set #{name} \{.*?\n  \}/m] }
+    assert_includes set_of.(devices), peer(@laptop).ipv4.to_s
+    assert_includes set_of.(hosts), '203.0.113.5'
+    refute_includes set_of.(hosts), 'flags interval'
+    assert_includes nft, %(iifname "wg-vpn" ip6 saddr @#{devices.sub('4', '6')} ip6 daddr @#{hosts.sub('4', '6')} meta mark set meta mark or 0x56500000 accept comment "web")
+    # a network a team routes opens what is behind the node, not the node
+    nft.scan(/set t\d+_hosts\d \{.*?\n  \}/m).each { refute_includes it, '192.168.50' }
+    refute_match(/^\s*(iifname "wg-vpn" )?drop/, input, 'iptables drops the rest')
+
+    # iptables: the node's input, what the access list marked, then the rest dropped
+    assert_equal [ '-A WG-VPN-INPUT -m mark --mark 0x56500000/0x56500000 -j ACCEPT', '-A WG-VPN-INPUT -j DROP' ],
+                 sync.rules(4).lines.map(&:chomp).grep(/-A WG-VPN-INPUT/).last(2)
   end
 
   test 'a destination inside another of the team\'s is left out: the set refuses overlaps' do

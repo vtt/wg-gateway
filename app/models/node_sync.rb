@@ -247,9 +247,9 @@ class NodeSync
     if node.dns.any? { it.to_s == own.split('/').first }
       lines.push("-A #{input_chain} -d #{own} -p udp --dport 53 -j ACCEPT", "-A #{input_chain} -d #{own} -p tcp --dport 53 -j ACCEPT")
     end
-    # forwarding: what the access list (nft_rules) marked, nothing else
+    # the node itself and forwarding: what the access list (nft_rules) marked, nothing else
     mark = format('0x%08x', FORWARD_MARK)
-    lines.push("-A #{input_chain} -j DROP", "-A #{forward_chain} -m mark --mark #{mark}/#{mark} -j ACCEPT")
+    lines.push("-A #{input_chain} -m mark --mark #{mark}/#{mark} -j ACCEPT", "-A #{input_chain} -j DROP", "-A #{forward_chain} -m mark --mark #{mark}/#{mark} -j ACCEPT")
     lines.push("-A #{forward_chain} -j DROP", 'COMMIT', '*nat', ":#{nat_chain} - [0:0]",
                "-A #{nat_chain} -s #{subnet} ! -o #{interface} -j MASQUERADE", 'COMMIT')
     "#{lines.join("\n")}\n"
@@ -265,10 +265,19 @@ class NodeSync
   # is dropped), not only new ones. ICMP errors about a connection (RELATED:
   # from a router on the way, e.g. a path MTU's) carry no data and come back
   # to any peer.
+  #
+  # The node itself (input) is not on that way: iptables' input chain drops
+  # what comes from the devices (rules). A team reaches it only at an address
+  # one of its servers has on its own (a third set: the node's LAN address for
+  # SSH, say), never through a network it routes: a 10.0.0.0/16 or a
+  # 0.0.0.0/0 opens the servers behind the node, not the node's own services
+  # (PostgreSQL on the mesh, the nginx fallback). Its replies go out unchecked
+  # (output); what comes back of them is ESTABLISHED to iptables.
   def nft_rules
     mark = format('0x%08x', FORWARD_MARK)
     accept = "meta mark set meta mark or #{mark} accept"
     sets = []
+    input = [ 'type filter hook input priority filter - 10; policy accept;' ]
     chain = [ "type filter hook forward priority filter - 10; policy accept;",
               %(oifname "#{interface}" meta l4proto { icmp, ipv6-icmp } ct state related #{accept}) ]
     families.each do |family|
@@ -284,6 +293,11 @@ class NodeSync
         comment = %(comment "#{access.team.name.gsub(/[^\w .:@-]/, '_')[0, 100]}")
         chain << %(iifname "#{interface}" #{ip} saddr @#{devices} #{ip} daddr @#{reached} #{accept} #{comment}) # the device's way: it starts them
         chain << %(oifname "#{interface}" ct state established,related #{ip} daddr @#{devices} #{ip} saddr @#{reached} #{accept} #{comment}) # the replies
+        own = hosts(access.destinations, family)
+        next if own.empty?
+
+        sets << nft_set("t#{index}_hosts#{family}", type, own)
+        input << %(iifname "#{interface}" #{ip} saddr @#{devices} #{ip} daddr @t#{index}_hosts#{family} #{accept} #{comment}) # the node itself, at a server's own address
       end
     end
     chain.push(%(iifname "#{interface}" drop), %(oifname "#{interface}" drop))
@@ -292,6 +306,9 @@ class NodeSync
       delete table inet #{nft_table}
       table inet #{nft_table} {
       #{sets.join("\n")}
+        chain input {
+          #{input.join("\n    ")}
+        }
         chain forward {
           #{chain.join("\n    ")}
         }
@@ -330,6 +347,12 @@ class NodeSync
   def nft_set(name, type, elements, interval: false)
     flags = ' flags interval;' if interval
     "  set #{name} {\n    type #{type};#{flags}\n    elements = {\n      #{elements.join(",\n      ")}\n    }\n  }"
+  end
+
+  # one family's single addresses (a /32 or /128: a server's own), sorted
+  def hosts(cidrs, family)
+    full = family == 4 ? 32 : 128
+    cidrs.map { IPAddr.new(it) }.select { (family == 4 ? it.ipv4? : it.ipv6?) && it.prefix == full }.uniq.sort.map(&:to_s)
   end
 
   # one family's CIDRs, sorted, those inside another left out: the wider one

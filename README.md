@@ -54,6 +54,10 @@ permissions, audit trail and replication) and skiplock (background jobs).
   two nftables sets per team (its devices, its servers), replaced
   atomically: 3,000 devices and 3,000 servers in 50 teams (1.7 million
   device-server pairs) is 28,000 entries, rebuilt in under half a second.
+  The exit node itself is closed to the tunnels, except at an address a
+  team's server has on its own (the node's LAN address, for SSH, say):
+  a network a team routes opens the servers behind the node, never the
+  node's own services.
 - **Safe subnets:** a node's tunnel subnet may not overlap another node's, a
   server's address or networks, or the replication mesh; a server's networks
   may not overlap another server's networks or address, whatever their teams.
@@ -153,6 +157,15 @@ the app afterwards), installs NodeSync's sudo rules, and runs puma and the
 replicator as systemd services behind nginx (a self-signed certificate until
 you replace it). Open TCP 80 and 443 and the node's UDP port in your
 provider's firewall.
+
+A deploy restarts puma one node at a time, hot (its socket kept open, so
+requests wait while the release boots rather than fail), each serving again
+before the next. Where a node's puma doesn't answer, its nginx passes the
+request over the mesh to another node's (TCP 8080 on the mesh addresses,
+allowed only from the other nodes; `set :nginx_mesh_port` to change it), so
+one node's puma down is not an error for the visitor. A node edited by hand
+keeps its `shared/nginx/vpn.conf` (the template's beside it as
+`vpn.conf.new`); `FORCE=1` replaces it.
 
 ## A network behind NAT
 

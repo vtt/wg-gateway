@@ -122,12 +122,67 @@ namespace :setup do
 
   # the app's nginx site (shared/nginx/vpn.conf, which
   # /etc/nginx/sites-enabled/vpn.conf includes): Puma behind it, Vite's
-  # fingerprinted assets cached for good, TLS 1.2 and 1.3, the websocket
-  def nginx_site
+  # fingerprinted assets cached for good, TLS 1.2 and 1.3, the websocket.
+  #
+  # Where puma doesn't answer here (crashed, stopped, starting cold), the
+  # request goes over the mesh to another node's puma (the backups: the
+  # stage's other servers with a mesh:), through a listener every node has
+  # on :nginx_mesh_port for them alone (allowed only from their mesh
+  # addresses; its own puma, no backups of its own: no loops). Only what
+  # never reached puma, or what it refused (502, 503), moves; a POST puma
+  # has had is never sent again (nginx's default). The listener passes on the
+  # first node's headers as it had them (https, the visitor's address).
+  def nginx_site(server)
     deploy_to = fetch(:deploy_to)
+    port = fetch(:nginx_mesh_port, 8080)
+    mesh = server.properties.fetch(:mesh)
+    peers = mesh ? roles(:app).reject { it.hostname == server.hostname }.filter_map { it.properties.fetch(:mesh) } : []
+    socket = "unix://#{deploy_to}/shared/tmp/sockets/puma.sock"
+    files = <<~FILES.chomp
+      # the gem's file cache, sent by nginx once Rails has authorized a
+      # download (X-Accel-Redirect): never a page of the site
+      location /_vs_files/ {
+        internal;
+        alias #{deploy_to}/shared/tmp/cache/vue_scaffold_files/;
+        default_type application/octet-stream;
+        add_header X-Content-Type-Options nosniff;
+      }
+    FILES
+    fallback = <<~MESH if mesh
+      # the other nodes' fallback: this node's puma, for them alone
+      upstream puma_#{fetch :stage}_local {
+        server #{socket};
+      }
+      server {
+        listen #{port};
+        #{(peers.map { "allow #{it};" } + [ 'deny all;' ]).join("\n  ")}
+        access_log /var/log/nginx/vpn.mesh.log;
+        error_log /var/log/nginx/vpn.error.log;
+        root #{deploy_to}/current/public;
+        client_max_body_size 16m;
+        location / {
+          try_files $uri @puma;
+        }
+        #{files.gsub("\n", "\n  ")}
+        location @puma {
+          proxy_http_version 1.1;
+          proxy_read_timeout 300;
+          proxy_set_header X-Real-IP $http_x_real_ip;
+          proxy_set_header X-Forwarded-For $http_x_forwarded_for;
+          proxy_set_header X-Forwarded-Proto $http_x_forwarded_proto;
+          proxy_set_header X-Forwarded-Host $http_x_forwarded_host;
+          proxy_set_header Host $host;
+          proxy_set_header Upgrade $http_upgrade;
+          proxy_set_header Connection $connection_upgrade;
+          proxy_set_header X-Accel-Mapping #{deploy_to}/shared/tmp/cache/vue_scaffold_files/=/_vs_files/;
+          proxy_pass http://puma_#{fetch :stage}_local;
+        }
+      }
+    MESH
+    backups = peers.map { "\n  server #{it}:#{port} backup max_fails=1 fail_timeout=10s;" }.join
     <<~NGINX
       upstream puma_#{fetch :stage} {
-        server unix://#{deploy_to}/shared/tmp/sockets/puma.sock;
+        server #{socket}#{' max_fails=1 fail_timeout=5s' if peers.any?};#{backups}
       }
       server {
         listen 80;
@@ -151,7 +206,17 @@ namespace :setup do
         ssl_session_cache shared:SSL:10m;
         ssl_session_tickets off;
         add_header Strict-Transport-Security "max-age=63072000; includeSubdomains" always;
-        location /502.html {}
+        # the error page closes the connection: Cloudflare's next request
+        # opens a new one, which may reach another node (its connections are
+        # kept open and reused, so one to a node whose puma and fallbacks all
+        # failed would keep getting this page)
+        location = /502.html {
+          keepalive_timeout 0;
+        }
+        # the site's front page: the app's, under /admin
+        location = / {
+          return 301 https://$host/admin;
+        }
         # Vite's build: names carry their content's hash, so never stale
         location ^~ /vite/assets/ {
           add_header Cache-Control "public, max-age=31536000, immutable";
@@ -160,14 +225,7 @@ namespace :setup do
         location / {
           try_files $uri @puma;
         }
-        # the gem's file cache, sent by nginx once Rails has authorized a
-        # download (X-Accel-Redirect): never a page of the site
-        location /_vs_files/ {
-          internal;
-          alias #{deploy_to}/shared/tmp/cache/vue_scaffold_files/;
-          default_type application/octet-stream;
-          add_header X-Content-Type-Options nosniff;
-        }
+        #{files.gsub("\n", "\n  ")}
         location @puma {
           proxy_http_version 1.1;
           proxy_read_timeout 300;
@@ -178,10 +236,11 @@ namespace :setup do
           proxy_set_header Host $host;
           proxy_set_header Upgrade $http_upgrade;
           proxy_set_header Connection $connection_upgrade;
-          proxy_set_header X-Accel-Mapping #{deploy_to}/shared/tmp/cache/vue_scaffold_files/=/_vs_files/;
+          proxy_set_header X-Accel-Mapping #{deploy_to}/shared/tmp/cache/vue_scaffold_files/=/_vs_files/;#{"\n    proxy_connect_timeout 2s;\n    proxy_next_upstream error timeout http_502 http_503;\n    proxy_next_upstream_tries 3;\n    proxy_next_upstream_timeout 15s;" if peers.any?}
           proxy_pass http://puma_#{fetch :stage};
         }
       }
+      #{fallback}
     NGINX
   end
 
@@ -318,7 +377,7 @@ namespace :setup do
       # own rules: vpn:sudoers)
       sudoers!(server, "#{server.user}-#{fetch :stage}", service_commands(
         'nginx' => %w[reload],
-        "puma-#{fetch :stage}" => %w[start stop restart],
+        "puma-#{fetch :stage}" => %w[start stop restart reload],
         fetch(:vs_replicate_service, "vs-replicate-#{fetch :stage}") => %w[start stop restart]
       ) + check_commands)
       # Ruby for login shells (consoles); the units name it in full
@@ -336,6 +395,7 @@ namespace :setup do
         path = "/etc/systemd/system/#{name}.service"
         fresh = !test("[ -f #{path} ]")
         next unless root_file!(path, content)
+        server.set(:puma_unit_changed, true) if name.start_with?('puma-') # (puma:restart: a full one, its environment new)
         sudo 'systemctl daemon-reload'
         sudo "systemctl enable #{name}" if fresh && name.start_with?('puma-') # (the replicator: replicator.cap starts it where replication is on)
       end
@@ -394,12 +454,13 @@ namespace :setup do
       # beside it as vpn.conf.new, unless FORCE=1), checked by nginx -t
       conf = "#{shared}/nginx/vpn.conf"
       previous = remote_text(conf)
-      if previous && previous.strip != nginx_site.strip && ENV['FORCE'] != '1'
-        upload!(StringIO.new(nginx_site), "#{conf}.new")
+      site = nginx_site(server)
+      if previous && previous.strip != site.strip && ENV['FORCE'] != '1'
+        upload!(StringIO.new(site), "#{conf}.new")
         warn "#{conf} differs from the template: kept as it is. The template's is #{conf}.new (diff them); FORCE=1 replaces it."
-      elsif previous.to_s.strip != nginx_site.strip
+      elsif previous.to_s.strip != site.strip
         execute :cp, '-p', conf, "#{conf}.#{Time.now.strftime('%Y%m%d%H%M%S')}" if previous
-        upload!(StringIO.new(nginx_site), conf)
+        upload!(StringIO.new(site), conf)
         begin
           sudo 'nginx -t -q'
         rescue StandardError
