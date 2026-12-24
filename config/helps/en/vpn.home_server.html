@@ -25,9 +25,9 @@ access: signed_in
 
 <h3>2. The server and its tunnel (an administrator)</h3>
 <ol>
-<li><strong>VPN › Servers › New</strong>: a server such as <code>alex-home</code>, with <em>no</em> IPv4 or IPv6 address. Add it to the team (the server's <strong>Teams</strong>, or the team's <strong>Servers</strong>).</li>
+<li><strong>VPN › Servers › New</strong>: a server such as <code>alex-home</code>, with <em>no</em> IPv4 or IPv6 address. Add it to the team: on the server's menu, <strong>Add to team</strong>, and pick the team (or the server's <strong>Teams</strong>, or the team's <strong>Servers</strong>).</li>
 <li>On the server's menu, <strong>Add tunnel (behind NAT)</strong>.</li>
-<li>Then <strong>Edit tunnel (behind NAT)</strong>, and set <strong>Allowed IPs</strong> to <code>192.168.201.1/32</code>. Save.</li>
+<li>Then <strong>Edit tunnel (behind NAT)</strong>, and set <strong>Allowed IPs</strong> to <code>192.168.201.1/32</code>. Leave <strong>Masquerade</strong> off: the address is on the home server itself. Save.</li>
 </ol>
 
 <h3>3. Download the home server's tunnel (you)</h3>
@@ -65,6 +65,15 @@ sudo ufw allow from 10.101.0.0/16</pre></li>
 <p><strong>Why every tunnel:</strong> your laptop may connect through any exit node, and each node can only pass your traffic into the home server's tunnel to <em>that</em> node. With all of them up, the home server is reached whichever node you use. They don't clash: each routes only its own node's tunnel subnet, and sets no DNS.</p>
 <p>The WireGuard apps for Windows and macOS run only one tunnel at a time, so the home server must run Linux (or be a router that runs several WireGuard interfaces: OpenWrt, pfSense, OPNsense).</p>
 
+<h3>Other machines at home too (optional)</h3>
+<p>To reach more than the home server itself (a NAS, a printer, the whole home network), the home server passes the traffic on to them:</p>
+<ol>
+<li>An administrator, in <strong>Edit tunnel (behind NAT)</strong>: add those addresses to <strong>Allowed IPs</strong> (single machines such as <code>192.168.201.20/32</code>, or the network <code>192.168.201.0/24</code> if your home network uses an unusual range: see <a href="#help:vpn.nat">A network behind NAT</a>), and tick <strong>Masquerade</strong>. Save.</li>
+<li>You download the home server's tunnel again (step 3), copy the new <code>.conf</code> files over the old ones, and restart them: <code>sudo systemctl restart wg-quick@node1 wg-quick@node2</code>.</li>
+</ol>
+<p>With <strong>Masquerade</strong>, each tunnel's config turns forwarding on and sends what comes in from its exit node out to your home network as the home server itself, whatever its network interface is called. The other machines answer the home server, which passes the answers back: nothing to set up on them or on your home router. Without it, they'd see the VPN's addresses and send their answers to your home router, which doesn't know where those are.</p>
+<p>It works only with <code>wg-quick</code> on Linux (it adds <code>PostUp</code> and <code>PostDown</code> lines to each config), which is how step 4 runs the tunnels.</p>
+
 <h3>5. Your laptop (and everyone else's)</h3>
 <ol>
 <li>On Home, <strong>My access</strong> now lists your home server. Your laptop's tunnels say <strong>download again</strong>: its copy doesn't route <code>192.168.201.1</code> yet.</li>
@@ -79,5 +88,6 @@ sudo ufw allow from 10.101.0.0/16</pre></li>
 <li>On the home server, <code>ip address show dev lo</code> should list <code>192.168.201.1/32</code>.</li>
 <li>Your laptop's tunnel must be a fresh download: <strong>My tunnels</strong> on Home shouldn't say <strong>download again</strong>.</li>
 <li>Its firewall must let in the exit nodes' tunnel subnets (step 4).</li>
+<li>Another machine at home doesn't answer: its address must be in the tunnel's <strong>Allowed IPs</strong> and <strong>Masquerade</strong> ticked, and the home server's tunnels a download made since. <code>sudo iptables -t nat -S POSTROUTING</code> on the home server should list a <code>MASQUERADE</code> rule for each exit node's tunnel subnet.</li>
 <li>If the home server was offline a while, its tunnels reconnect by themselves within a minute of it being back.</li>
 </ul>

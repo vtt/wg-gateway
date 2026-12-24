@@ -15,22 +15,28 @@ target: Server
 <h3>Setting it up</h3>
 <ol>
 <li><strong>Teams › New</strong>: a team such as "Home network", then <strong>Create security group</strong> on it, and add its owner to the group.</li>
-<li><strong>Servers › New</strong>: a server such as "home-server", with <em>no</em> address, and add it to that team.</li>
+<li><strong>Servers › New</strong>: a server such as "home-server", with <em>no</em> address, and add it to that team (<strong>Add to team</strong> on its menu).</li>
 <li>On the server's menu, <strong>Add tunnel (behind NAT)</strong>.</li>
-<li>Then <strong>Edit tunnel (behind NAT)</strong>, and set its <strong>Allowed IPs</strong>: the networks behind it that users may reach. Leave it empty to reach the machine alone, at its tunnel addresses.</li>
+<li>Then <strong>Edit tunnel (behind NAT)</strong>, and set its <strong>Allowed IPs</strong>: the networks behind it that users may reach. Leave it empty to reach the machine alone, at its tunnel addresses. If they're other machines, tick <strong>Masquerade</strong> too (below).</li>
 <li>The owner chooses <strong>Download tunnel</strong> on the server's menu: a zip with one <code>.conf</code> per exit node.</li>
 <li>On the machine (Linux), bring all of them up together, so users reach it through whichever node they use:
 <pre>sudo cp *.conf /etc/wireguard/
 sudo systemctl enable --now wg-quick@node1 wg-quick@node2</pre>
 (one <code>wg-quick@</code> per exit node, by its name). They don't clash: each routes only its own node's tunnel subnet.</li>
-<li>If the networks behind it are other machines, let it forward to them and masquerade the tunnels' traffic:
-<pre>echo 'net.ipv4.ip_forward = 1' | sudo tee /etc/sysctl.d/90-vpn.conf
-sudo sysctl -p /etc/sysctl.d/90-vpn.conf
-sudo iptables -t nat -A POSTROUTING -s 10.100.0.0/16 -d 192.168.201.0/24 -j MASQUERADE</pre>
-(one rule for each node's tunnel subnet, to the networks behind it).</li>
 <li>Users with access download their devices' configs again: those now route the networks too. They're reminded by email when they next connect.</li>
 </ol>
 <p>The WireGuard apps for Windows, macOS and phones run one tunnel at a time, which isn't enough here: use Linux, or a router that runs several WireGuard interfaces (OpenWrt, pfSense, OPNsense).</p>
+
+<h3>Masquerade: the other machines behind it</h3>
+<p>Users' traffic arrives from their tunnel addresses (each exit node's tunnel subnet). The machine passes it on to the networks behind it, but the machines there would send their answers to their own router, which doesn't know those addresses. <strong>Masquerade</strong>, on the tunnel's form, settles it: each <code>.conf</code> in the download then carries <code>PostUp</code> and <code>PostDown</code> lines that turn forwarding on and send what comes from that node's tunnel subnet out of any interface but the tunnel, as the machine itself:</p>
+<pre>PostUp = sysctl -qw net.ipv4.ip_forward=1; iptables -A FORWARD -i %i -j ACCEPT; iptables -A FORWARD -o %i -j ACCEPT; iptables -t nat -A POSTROUTING -s 10.100.0.0/16 ! -o %i -j MASQUERADE
+PostDown = iptables -D FORWARD -i %i -j ACCEPT; iptables -D FORWARD -o %i -j ACCEPT; iptables -t nat -D POSTROUTING -s 10.100.0.0/16 ! -o %i -j MASQUERADE</pre>
+<ul>
+<li>Its network interface's name isn't needed (<code>! -o %i</code>: whichever isn't the tunnel), and each node's file NATs only its own subnet, so one tunnel going down leaves the others' rules in place. IPv6 is masqueraded too where the node and the tunnel have it.</li>
+<li>It only lets answers find their way back: what users may reach is still the <strong>Allowed IPs</strong>, and the access routes to the server's teams.</li>
+<li>Only <code>wg-quick</code> on Linux runs these lines. Ticked or unticked, the owner downloads the tunnel again and restarts its tunnels.</li>
+<li>Without it, the machines behind see users' tunnel addresses (useful in their logs), but their router must route each exit node's tunnel subnet back to this machine, and the machine must forward (<code>net.ipv4.ip_forward = 1</code>).</li>
+</ul>
 
 <h3>Choosing the allowed IPs</h3>
 <p>Prefer single hosts (<code>192.168.201.10/32</code>) or an unusual range. A common one such as <code>192.168.1.0/24</code> or <code>192.168.0.0/24</code> clashes with users' own home networks: their devices would send that traffic to the VPN instead of their own printer or router. They can't overlap an exit node's tunnel subnet, another server's address, or another tunnel's networks; the form says what they clash with.</p>
