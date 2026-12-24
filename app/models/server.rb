@@ -54,18 +54,65 @@ class Server < ApplicationRecord
 
   def to_label = name
 
+  # a tunnel behind NAT down on a node: no handshake for this long (the
+  # server's keepalive renews it every 2 minutes; the nodes record it every
+  # NodeSync::STATS_EVERY, so less would flag tunnels that are up)
+  TUNNEL_DOWN_AFTER = 15.minutes
+  # a node whose sync is older than this isn't judged (it's down itself, and
+  # replication's alerts say so): its handshakes are stale, not the tunnel
+  NODE_STALE_AFTER = 10.minutes
+
+  # its tunnel on each enabled exit node: [ [ its peer there, :up, :down or
+  # :never ] ], the nodes not syncing left out; nil when it has no tunnel,
+  # or it or the tunnel is disabled
+  def tunnel_states(now = Time.current)
+    config = wireguard_config
+    return nil unless enabled && config&.enabled?
+
+    config.wireguard_peers.includes(:node).select { it.node.enabled && it.node.synced_at && it.node.synced_at > now - NODE_STALE_AFTER }
+          .sort_by { it.node.name }.map do |peer|
+      seen = peer.last_handshake_at
+      [ peer, seen.nil? ? :never : (seen > now - TUNNEL_DOWN_AFTER ? :up : :down) ]
+    end
+  end
+
+  # the nodes its tunnel is down on, having connected through them before
+  # (the alert: config/initializers/vpn_alerts.rb); never connected: being
+  # set up, not down
+  def tunnel_down_on(now = Time.current) = Array(tunnel_states(now)).select { |_, state| state == :down }.map { |peer, _| peer.node }
+
+  # the Servers list's Tunnel up column (a server behind NAT only)
+  module ScaffoldColumns
+    def server_tunnel_status_column(record, _config)
+      states = record.tunnel_states
+      return { value: '', sort_value: 0 } if states.nil?
+      return { value: 'no exit node', sort_value: 0 } if states.empty?
+
+      ago = ->(peer) { peer.last_handshake_at ? "#{ActionController::Base.helpers.time_ago_in_words(peer.last_handshake_at)} ago" : 'never' }
+      tooltip = ERB::Util.h(states.map { |peer, _| "#{peer.node.name}: #{ago.(peer)}" }.join(', '))
+      down = states.reject { |_, state| state == :up }
+      text, css, rank =
+        if down.empty? then [ "up (#{states.size}/#{states.size})", nil, 3 ]
+        elsif states.all? { |_, state| state == :never } then [ 'never connected', 'has-text-grey', 1 ]
+        else [ "down: #{down.map { |peer, _| "#{peer.node.name} (#{ago.(peer)})" }.join(', ')}", 'has-text-danger', 2 ]
+        end
+      { value: text, sort_value: rank, html: %(<span#{%( class="#{css}") if css} title="#{tooltip}">#{ERB::Util.h(text)}</span>) }
+    end
+  end
+
   def self.vs_config
     {
       menu: [
         { name: 'vpn', label: 'VPN', icon: 'fa-network-wired', order: 100 }, # (site admins, and the groups granted these models)
         { name: 'vpn.servers', parent: 'vpn', label: 'Servers', icon: 'fa-server', order: 10 }
       ],
-      list: { columns: %i[name team_servers enabled ipv4 ipv6 dns_name description wireguard_config] },
+      list: { columns: %i[name team_servers enabled ipv4 ipv6 dns_name description wireguard_config tunnel_status] },
       create: { columns: %i[name description enabled ipv4 ipv6 dns_name] },
       columns: {
         dns_name: { label: 'DNS name', description: "Short, for VPN names: alex-home is reached as alex-home.#{Rails.application.config.x.vpn.dns_zone} (or alex-home alone) on the devices that use them. Blank: no name" },
         team_servers: { label: 'Teams', description: 'The teams it is in: their routes reach it' },
-        wireguard_config: { label: 'Tunnel (behind NAT)' }
+        wireguard_config: { label: 'Tunnel (behind NAT)' },
+        tunnel_status: { label: 'Tunnel up', description: "Behind NAT: its tunnel to each exit node, down when no handshake for #{TUNNEL_DOWN_AFTER.inspect}" }
       },
       # (its context menu: a tunnel for a server behind NAT; the column links
       # to an existing one only, so a new one is made here, then edited there)
@@ -197,6 +244,17 @@ class Server < ApplicationRecord
       }
       respond(@json, :ok)
     end
+  end
+
+  # its addresses as its users reach them (My access): its own, else
+  # behind NAT its tunnel address on each enabled exit node; and the
+  # networks behind it
+  def reach_addresses
+    config = wireguard_config if wireguard_config&.enabled?
+    tunnels = Array(config&.wireguard_peers).select { it.node.enabled }.sort_by { it.node.name }
+                                            .map { "#{[ it.ipv4, it.ipv6 ].compact.map(&:to_s).join(', ')} (#{it.node.name})" }
+    own = [ ipv4, ipv6 ].compact.map(&:to_s)
+    (own.presence || tunnels) + Array(config&.allowed_ips).map { self.class.cidr(it).to_s }
   end
 
   # where it is reached through node, as CIDRs: the routes in a download, the

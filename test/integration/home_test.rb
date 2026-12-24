@@ -47,7 +47,7 @@ class HomeTest < ScaffoldTestCase
     assert_equal %w[version services background_jobs replication sign_ins], dashboard(@admin).select { it[:area].to_s == 'left' }.map { it[:id].to_s }, 'Services, Background jobs, Replication and Sign-ins below Version'
     assert_equal %w[Waiting Oldest\ waiting Running Failing\ now Dead Processed\ today], widget(dashboard(@admin), 'background_jobs').keys
     assert_equal %w[database], dashboard(@admin).select { it[:area].to_s == 'right' }.map { it[:id].to_s }, 'Database on the right'
-    assert_equal [ [ 'web', 'portal', '203.0.113.5' ] ], widget(widgets, 'my_access')
+    assert_equal [ [ 'web', '', 'portal', '203.0.113.5' ] ], widget(widgets, 'my_access')
     assert_equal [ [ 'phone', 'hub1', '10.10.0.2', 'never', '', '', 'download again' ] ], widget(widgets, 'my_tunnels'), 'none downloaded yet'
 
     admin = dashboard(@admin).map { it[:id] }
@@ -67,8 +67,18 @@ class HomeTest < ScaffoldTestCase
 
   test 'My access: only through the user\'s groups (a site admin reading every record reaches nothing by it), each server with the teams that grant it' do
     Team.create!(name: 'billing', servers: [ @web ]) # (web in a second team, none of John's groups routed to it)
-    assert_equal [ [ 'web', 'portal', '203.0.113.5' ] ], widget(dashboard(@john), 'my_access'), 'portal only'
+    assert_equal [ [ 'web', '', 'portal', '203.0.113.5' ] ], widget(dashboard(@john), 'my_access'), 'portal only'
     assert_empty widget(dashboard(@admin), 'my_access'), 'a site admin in no group: no access'
+  end
+
+  test 'My access: a server\'s VPN name in full; behind NAT, its tunnel address on each exit node, and the networks behind it' do
+    hub2 = Node.create!(name: 'hub2', endpoint: 'hub2.example.org', tunnel_ipv4: '10.20.0.0/24', ipv4: '198.51.100.2')
+    @web.update!(dns_name: 'web')
+    home = Server.create!(name: 'home', teams: [ @team ], dns_name: 'alex-home')
+    home.create_wireguard_config!(allowed_ips: [ '192.168.201.0/24' ])
+    at = ->(node) { home.wireguard_config.wireguard_peers.find_by!(node:).ipv4.to_s }
+    assert_equal [ [ 'home', 'alex-home.vpn', 'portal', "#{at.(@hub1)} (hub1), #{at.(hub2)} (hub2), 192.168.201.0/24" ],
+                   [ 'web', 'web.vpn', 'portal', '203.0.113.5' ] ], widget(dashboard(@john), 'my_access')
   end
 
   test 'an admin simulating a user sees that user\'s dashboard' do

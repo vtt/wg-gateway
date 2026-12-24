@@ -62,13 +62,15 @@ Rails.application.config.to_prepare do
       signed_in = ->(user) { user.is_a?(VueScaffold::User) }
 
       # (last in the middle, at its full height: no max_height)
-      d.table('My access', id: 'my_access', order: 40, max_height: 'none', if: signed_in, columns: %w[Server Teams Addresses],
+      d.table('My access', id: 'my_access', order: 40, max_height: 'none', if: signed_in, columns: [ 'Server', 'VPN name', 'Teams', 'Addresses' ],
               empty: 'No access yet: an administrator adds you to a group with access') do |user|
         # (its teams: the ones the user's groups reach it through, not every team it's in)
         user = WireguardConfig.acting(user)
         routed = Team.enabled.where(id: AccessRoute.active.granted_to(user).select(:team_id)).pluck(:id).to_set
-        Server.accessible_by(user).includes(:teams).order(:name).map do |server|
-          [ server.name, server.teams.select { routed.include?(it.id) }.map(&:name).sort.join(', '), [ server.ipv4, server.ipv6 ].compact.map(&:to_s).join(', ') ]
+        zone = Rails.application.config.x.vpn.dns_zone
+        Server.accessible_by(user).includes(:teams, wireguard_config: { wireguard_peers: :node }).order(:name).map do |server|
+          [ server.name, (server.dns_name && "#{server.dns_name}.#{zone}").to_s,
+            server.teams.select { routed.include?(it.id) }.map(&:name).sort.join(', '), server.reach_addresses.join(', ') ]
         end
       end
 
@@ -113,6 +115,11 @@ Rails.application.config.to_prepare do
       # each table's size, the biggest first (the gem's, as postgrid's)
       d.database area: :right, limit: :none # (every table)
     end
+
+    # The app's own alerts, beside replication's (app/models/vpn_alerts.rb):
+    # a server behind NAT's tunnel down, this node's services or sync
+    config.alerts = ->(now) { VPNAlerts.current(now) }
+    config.critical_alerts = %w[nat_tunnel_down service_down sync_failed]
 
     # `User` as a short name for VueScaffold::User in the app's code
     # (associations still say class_name: 'VueScaffold::User'); see the

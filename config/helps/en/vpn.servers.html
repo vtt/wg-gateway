@@ -15,6 +15,7 @@ target: Server
 <li><strong>IPv4</strong> and <strong>IPv6</strong>: its address. A single host (<code>10.0.2.15</code>) or a whole network (<code>10.0.2.0/24</code>) to grant every address in it.</li>
 <li><strong>DNS name</strong>: a short name for <strong>VPN names</strong> (see <a href="#help:vpn.names">VPN names</a>, and which servers should have one): <code>alex-home</code> is reached as <code>alex-home.vpn</code> on the devices that use them. Lowercase letters, digits and hyphens, with dots between parts (<code>nas.home</code>); each server its own. Blank: the server has no name. A server behind NAT is named at its tunnel address on each exit node; a server whose address is a network can't be named.</li>
 <li><strong>Tunnel (behind NAT)</strong>: for a server the exit nodes can't reach by its address (see <a href="#help:vpn.nat">A network behind NAT</a>).</li>
+<li><strong>Tunnel up</strong>: behind NAT, its tunnel to each exit node. <strong>up (3/3)</strong>; <strong>down: helsinki (40 minutes ago)</strong> when an exit node has had no handshake from it for 15 minutes (users on that node can't reach it); <strong>never connected</strong> until the server is set up. Rest the pointer on it for each node's last handshake.</li>
 </ul>
 
 <h3>Adding a server</h3>

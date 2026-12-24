@@ -6,3 +6,4 @@ en:
       # its item, the tunnel or the device; the rest is in its meta)
       wireguard_config_downloaded: "WireGuard config downloaded"
       wireguard_configs_downloaded: "WireGuard configs downloaded (zip)"
+      wireguard_config_qr_shown: "WireGuard config shown as a QR code"

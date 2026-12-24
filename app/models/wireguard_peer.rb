@@ -54,14 +54,47 @@ class WireguardPeer < ApplicationRecord
         # (asks download_ready first: no access, its message; else the
         # browser downloads it: app/frontend/entrypoints/scaffold.js)
         download: { type: :member, client: 'download_when_ready', permission: 'download', label: 'Download', icon: 'fa-download' },
-        download_ready: { type: :member, menu: false, permission: 'download' }
+        download_ready: { type: :member, menu: false, permission: 'download' },
+        # (a device's tunnel as a QR code, for the WireGuard apps on phones to scan)
+        qr_code: { type: :member, label: 'QR code', icon: 'fa-qrcode' }
       }
     }
   end
 
   def self.vs_download_actions = %w[download] # (a link the browser opens: the .conf file)
 
+  # a device's tunnel only (a server's goes onto the server, not a phone),
+  # to whoever may download it: its owner
+  def self.qr_code_authorized_for?(user, record = nil, options = {})
+    record ? record.wireguard_config&.device? && record.authorized_for?(user, 'download', options) : authorized_for?(user, 'download', options)
+  end
+
   module ScaffoldActions
+    # its config as a QR code (inline SVG, made here: the config never leaves
+    # the response, which is no-store), audited and recorded as a download
+    def action_qr_code
+      return unauthorized unless @model.qr_code_authorized_for?(@user, @record)
+
+      label = "QR code: #{@record.node.name}"
+      if @record.wireguard_config.no_access?
+        @json['_message_'] = { label:, text: ERB::Util.html_escape(WireguardConfig::NO_ACCESS), css_class: 'is-warning' }
+        return respond(@json, :ok)
+      end
+      routes = @record.routes
+      svg = WireguardPeer.qr_svg(@record.to_conf(routes))
+      unless svg
+        @json['_message_'] = { label:, text: 'Too much for a QR code (many servers): use Download instead', css_class: 'is-warning' }
+        return respond(@json, :ok)
+      end
+      VueScaffold::Audit.generate(event: :security, item_type: @model.name, item_id: @record.id, message: 'wireguard_config_qr_shown',
+                                  meta: { 'tunnel' => @record.to_label })
+      @record.record_download!(routes) # (its owner's copy now: ConfigReminder)
+      note = "In the WireGuard app on the phone: <strong>+</strong> › <strong>Scan from QR code</strong>, and name the tunnel <strong>#{ERB::Util.h(@record.node.name)}</strong>. " \
+             'It holds the device\'s private key: don\'t let others photograph it, and close this when done.'
+      @json['_message_'] = { label:, text: %(<div class="has-text-centered">#{svg}</div><p>#{note}</p>), css_class: 'is-info' }
+      respond(@json, :ok)
+    end
+
     # whether Download may go ahead: its link, or the reason not
     def action_download_ready
       if @record.wireguard_config.no_access?
@@ -71,6 +104,24 @@ class WireguardPeer < ApplicationRecord
       end
       respond(@json, :ok)
     end
+  end
+
+  # text as a QR code, inline SVG (the gem's authenticator QR, sized up: a
+  # config is long); nil when it can't hold it
+  def self.qr_svg(text)
+    require 'rqrcode_core'
+    qr = RQRCodeCore::QRCode.new(text, level: text.bytesize > 1200 ? :l : :m)
+    size = qr.modules.size
+    # (each row's runs of dark cells as one rectangle: a long config's QR
+    # code is large, cell by cell)
+    cells = qr.modules.each_with_index.flat_map do |row, y|
+      row.each_with_index.chunk_while { |(a, i), (b, j)| a == b && j == i + 1 }
+         .filter_map { |run| "M#{run.first[1] + 4},#{y + 4}h#{run.size}v1h-#{run.size}z" if run.first[0] }
+    end
+    %(<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 #{size + 8} #{size + 8}" width="360" height="360" style="max-width: 100%; height: auto" ) +
+      %(role="img" aria-label="QR code" shape-rendering="crispEdges"><rect width="100%" height="100%" fill="#fff"/><path fill="#000" d="#{cells.join}"/></svg>)
+  rescue RQRCodeCore::QRCodeRunTimeError, ArgumentError
+    nil
   end
 
   # the download's rule (the menu, and the request: WireguardPeersController)

@@ -109,6 +109,37 @@ class DevicesTest < ScaffoldTestCase
     assert_audits_list_shows(audit, 'WireGuard config downloaded')
   end
 
+  test 'QR code: its owner sees the tunnel\'s config as a QR code (audited, a download); nobody else, and never a server\'s tunnel' do
+    tunnel = @laptop.wireguard_peers.find_by!(node: @hub1)
+    path = WireguardPeer.vs_member_path('qr_code', id: tunnel.id)
+    sign_in(@alice, PASSWORD)
+    result = scaffold(:get, path)
+    assert_equal 200, result.status, result.body.inspect
+    message = result.body['_message_']
+    assert_equal 'QR code: hub1', message['label']
+    assert_match %r{\A<div class="has-text-centered"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 \d+ \d+"}, message['text']
+    assert_includes message['text'], 'Scan from QR code'
+    refute_includes message['text'], tunnel.wireguard_config.private_key, 'drawn, never written out'
+    assert_not tunnel.reload.outdated?, 'its owner\'s copy now'
+    audit = VueScaffold::Audit.find_by!(event: 'security', message: 'wireguard_config_qr_shown')
+    assert_equal [ 'WireguardPeer', tunnel.id, 'alice' ], [ audit.item_type, audit.item_id, audit.operator ]
+
+    sign_in(@bob, PASSWORD)
+    assert_includes [ 403, 404 ], scaffold(:get, path).status
+    sign_in(@admin, PASSWORD)
+    assert_includes [ 403, 404 ], scaffold(:get, path).status, 'a device\'s private key: its owner only'
+
+    @web.create_wireguard_config!
+    server_tunnel = @web.wireguard_config.wireguard_peers.find_by!(node: @hub1)
+    assert_not WireguardPeer.qr_code_authorized_for?(@admin, server_tunnel), 'onto the server, not a phone'
+    assert WireguardPeer.download_authorized_for?(@admin, server_tunnel)
+  end
+
+  test 'QR code: what a QR code can\'t hold gives nil (Download instead)' do
+    assert_match(/\A<svg /, WireguardPeer.qr_svg('x' * 2000))
+    assert_nil WireguardPeer.qr_svg('x' * 4000)
+  end
+
   test 'nobody else downloads it, admins neither; nor a disabled device\'s' do
     tunnel = @laptop.wireguard_peers.find_by!(node: @hub1)
     path = WireguardPeer.vs_member_path('download', id: tunnel.id)
