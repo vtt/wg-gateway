@@ -76,6 +76,9 @@ Rails.application.config.to_prepare do
 
       # the top: failures to deal with (replicated jobs', the queue's: app/models/app_status.rb)
       d.failed_jobs area: :main, order: 10, extra: ->(_user) { AppStatus.queue_failures }
+      # the signed-in user's devices, for admins too: the Devices list searched
+      # for Mine (WireguardConfig.vs_search_mine), its menu's QR codes, Download all
+      d.scaffold 'My devices', model: 'WireguardConfig', id: 'my_devices', order: 15, if: signed_in, search: { mine: 'yes' }
       d.table('My tunnels', id: 'my_tunnels', order: 20, refresh: 60, if: signed_in,
               columns: [ 'Device', 'Exit node', 'Address', 'Last connected', 'Sent', 'Received', 'Config' ],
               empty: 'No devices yet: add one on the Devices screen') do |user|

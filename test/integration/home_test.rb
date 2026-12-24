@@ -40,9 +40,9 @@ class HomeTest < ScaffoldTestCase
 
   test 'the dashboard: a user\'s access and tunnels; nodes, replication and sign-ins for site admins' do
     widgets = dashboard(@john)
-    assert_equal %w[my_tunnels my_access], widgets.map { it[:id] }, "My access last, at its full height"
+    assert_equal %w[my_devices my_tunnels my_access], widgets.map { it[:id] }, "My access last, at its full height"
     assert_equal 'none', widgets.find { it[:id] == 'my_access' }[:max_height], 'never capped'
-    assert_equal %w[exit_nodes failed_jobs my_tunnels my_access], dashboard(@admin).select { it[:area].to_s == 'main' }.map { it[:id].to_s }, 'exit nodes first, My access last'
+    assert_equal %w[exit_nodes failed_jobs my_devices my_tunnels my_access], dashboard(@admin).select { it[:area].to_s == 'main' }.map { it[:id].to_s }, 'exit nodes first, My access last'
     assert_equal 'Version', dashboard(@admin).find { it[:id].to_s == 'version' }[:title]
     assert_equal %w[version services background_jobs replication sign_ins], dashboard(@admin).select { it[:area].to_s == 'left' }.map { it[:id].to_s }, 'Services, Background jobs, Replication and Sign-ins below Version'
     assert_equal %w[Waiting Oldest\ waiting Running Failing\ now Dead Processed\ today], widget(dashboard(@admin), 'background_jobs').keys

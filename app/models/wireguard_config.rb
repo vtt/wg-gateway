@@ -22,6 +22,9 @@ class WireguardConfig < ApplicationRecord
   OWNER_PERMISSIONS = %w[read create update delete regenerate].freeze
   # columns only site admins write
   ADMIN_COLUMNS = %w[enabled expires_at allowed_ips masquerade].freeze
+  # the owner's name (Devices: Owner searched, sorted)
+  OWNER_NAME_SQL = "CASE wireguard_configs.configurable_type WHEN 'VueScaffold::User' THEN (SELECT u.name FROM admin.users u WHERE u.id = wireguard_configs.configurable_id) " \
+                   "WHEN 'Server' THEN (SELECT s.name FROM servers s WHERE s.id = wireguard_configs.configurable_id) END"
 
   belongs_to :configurable, polymorphic: true
   has_many :wireguard_peers, inverse_of: :wireguard_config, dependent: :destroy
@@ -68,12 +71,16 @@ class WireguardConfig < ApplicationRecord
       show: { columns: %i[name configurable enabled expires_at vpn_dns public_key persistent_keepalive allowed_ips masquerade wireguard_peers] },
       create: { columns: %i[name enabled expires_at vpn_dns persistent_keepalive allowed_ips masquerade] },
       columns: {
-        configurable: { label: 'Owner' },
+        # (searched and sorted by its name: a user's, a server's)
+        configurable: { label: 'Owner', search_sql: OWNER_NAME_SQL, sort_sql: OWNER_NAME_SQL },
+        # (search only: the searcher's own devices, vs_search_mine; Home's My devices)
+        mine: { label: 'Mine', search_ui: :select, options: { select: [ %w[Yes yes] ] } },
         wireguard_peers: { label: 'Tunnels' },
         public_key: { label: 'Public key' },
         vpn_dns: { label: 'VPN names', description: "Servers by name (alex-home.#{Rails.application.config.x.vpn.dns_zone}): its DNS then goes through the exit node while connected. Download again after changing it" },
         masquerade: { description: 'Its download NATs the tunnels out to its LAN (wg-quick PostUp, Linux): the LAN sees this server, no routes back needed' }
       },
+      search: { optional_columns: %i[mine] },
       secrets: %i[private_key],
       actions: {
         regenerate: { type: :member, permission: 'regenerate', confirm: true, label: 'New keys', icon: 'fa-key',
@@ -109,6 +116,13 @@ class WireguardConfig < ApplicationRecord
   # node's own key pair is internal and listed nowhere.
   def self.vs_list_scope(nesting:, params:, **)
     nesting.present? ? nil : devices
+  end
+
+  # Mine (Home's My devices): the searcher's own devices alone, a site admin's too
+  def self.vs_search_mine(query, condition, user:)
+    return query unless condition['value1'].to_s == 'yes'
+
+    signed_in?(user) ? query.devices.where(configurable_id: acting(user).id) : query.none
   end
 
   # site admins: every config; a user: their own devices. Download all: what

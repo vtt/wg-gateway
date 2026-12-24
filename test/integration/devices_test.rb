@@ -29,6 +29,22 @@ class DevicesTest < ScaffoldTestCase
     assert_equal 200, scaffold(:get, "#{DEVICES}/#{@web.wireguard_config.id}").status
   end
 
+  test 'Mine: the searcher\'s own devices, a site admin\'s too (Home\'s My devices); Owner searched and sorted by name' do
+    mine = { columns: { mine: { operator: 'eq', value1: 'yes' } } }
+    @admin.wireguard_configs.create!(name: 'desktop')
+    @web.create_wireguard_config!
+    sign_in(@admin, PASSWORD)
+    assert_equal %w[desktop], names(scaffold(:get, DEVICES, _searching_: mine)), 'not every user\'s'
+    assert_equal %w[Bob], owners(scaffold(:get, DEVICES, _searching_: { columns: { configurable: { operator: 'contains', value1: 'bo' } } }))
+    assert_equal %w[Alice Bob Root], owners(scaffold(:get, DEVICES, _sorting_: { _order_: %w[configurable], configurable: 'sort-down' }))
+    assert_equal %w[Root Bob Alice], owners(scaffold(:get, DEVICES, _sorting_: { _order_: %w[configurable], configurable: 'sort-up' }))
+    sign_in(@alice, PASSWORD)
+    assert_equal %w[laptop], names(scaffold(:get, DEVICES, _searching_: mine))
+
+    widget = VueScaffold.config.dashboard.payload(@admin, id: 'my_devices').first
+    assert_equal({ columns: { 'mine' => { 'operator' => 'eq', 'value1' => 'yes' } } }, widget[:search])
+  end
+
   test 'a user adds a device by its name: theirs, with a tunnel per node' do
     sign_in(@alice, PASSWORD)
     result = scaffold(:post, DEVICES, { name: 'tablet' })
@@ -418,5 +434,10 @@ class DevicesTest < ScaffoldTestCase
   def names(result)
     assert_equal 200, result.status, result.body.inspect
     result.body.dig('_scaffold_', 'items').map { it['name']['value'] }
+  end
+
+  def owners(result)
+    assert_equal 200, result.status, result.body.inspect
+    result.body.dig('_scaffold_', 'items').map { it['configurable']['value'].to_s }
   end
 end
