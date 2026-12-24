@@ -202,7 +202,16 @@ class NodeSync
 
   # devices connected now, from WireGuard itself (a handshake within
   # Node::CONNECTED_WITHIN): one `wg show dump`, nothing written
-  def connected_count(now = Time.current) = connected_keys(dump_entries, now).size
+  def connected_count(now = Time.current) = connected_by_kind(now).values.sum
+
+  # those, as { devices: n, servers: n }: each key's config a user's device or
+  # a server behind NAT (Node::CONNECTED_KINDS)
+  def connected_by_kind(now = Time.current)
+    types = WireguardConfig.unscoped.where(public_key: connected_keys(dump_entries, now)).pluck(:configurable_type)
+    counts = { devices: 0, servers: 0 }
+    types.each { |type| (kind = Node::CONNECTED_KINDS[type]) && counts[kind] += 1 }
+    counts
+  end
 
   # WireGuard's peers now: [ public key, last handshake (nil: never), bytes
   # received, bytes sent ]

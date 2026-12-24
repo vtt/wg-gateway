@@ -420,15 +420,18 @@ class DevicesTest < ScaffoldTestCase
     result.body.dig('_panel_', 'components').map { it['column'] }
   end
 
-  test 'Exit nodes: Peers those set up, Connected those with a handshake in the last 3 minutes' do
+  test 'Exit nodes: Peers those set up, Connected those with a handshake in the last 3 minutes, Devices the users\' devices among them' do
     @laptop.wireguard_peers.find_by!(node: @hub1).update_columns(last_handshake_at: 30.seconds.ago)
     @phone.wireguard_peers.find_by!(node: @hub1).update_columns(last_handshake_at: 10.minutes.ago) # (gone: not connected)
+    @web.create_wireguard_config!.wireguard_peers.find_by!(node: @hub1).update_columns(last_handshake_at: 1.minute.ago) # (a server behind NAT)
     sign_in(@admin, PASSWORD)
     result = scaffold(:get, '/en/nodes')
     assert_equal 200, result.status, result.body.inspect
-    connected = result.body.dig('_scaffold_', 'items').to_h { [ it['name']['value'], it['connected']['value'] ] }
-    assert_equal({ 'hub1' => 1, 'hub2' => 0 }, connected)
-    assert_equal({ @hub1.id => 1 }, Node.connected_counts, "the dashboard's Exit nodes count the same")
+    counts = result.body.dig('_scaffold_', 'items').to_h { [ it['name']['value'], [ it['connected']['value'], it['devices_connected']['value'] ] ] }
+    assert_equal({ 'hub1' => [ 2, 1 ], 'hub2' => [ 0, 0 ] }, counts, 'Connected: the laptop and the server; Devices: the laptop alone')
+    assert_equal({ @hub1.id => 2 }, Node.connected_counts, "the dashboard's Exit nodes count the same")
+    row = VueScaffold.config.dashboard.payload(@admin, id: 'exit_nodes').first[:data].find { it.first == 'hub1' }
+    assert_equal [ 2, 1 ], row[3, 2], "the dashboard's Connected and Devices"
   end
 
   def names(result)

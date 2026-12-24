@@ -98,11 +98,11 @@ Rails.application.config.to_prepare do
 
       # (the middle, above My access)
       d.table('Exit nodes', id: 'exit_nodes', order: 5, refresh: 30, admin: true,
-              columns: [ 'Node', 'Endpoint', 'Synced', 'Connected', 'Error' ]) do
-        connected = Node.connected_counts
+              columns: [ 'Node', 'Endpoint', 'Synced', 'Connected', 'Devices', 'Error' ]) do
+        connected = Node.connected_by_kind # (Connected: devices and servers behind NAT; Devices: users' alone)
         Node.order(:name).map do |node|
           synced = node.synced_at ? "#{ActionController::Base.helpers.time_ago_in_words(node.synced_at)} ago" : 'never'
-          [ node.enabled ? node.name : "#{node.name} (disabled)", "#{node.endpoint}:#{node.listen_port}", synced, connected[node.id].to_i, node.sync_error ]
+          [ node.enabled ? node.name : "#{node.name} (disabled)", "#{node.endpoint}:#{node.listen_port}", synced, connected.fetch(node.id, {}).values.sum, connected.dig(node.id, :devices).to_i, node.sync_error ]
         end
       end
       # the release, Puma's workers and memory (app/models/app_status.rb)

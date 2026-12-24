@@ -62,16 +62,29 @@ class Node < ApplicationRecord
   # 2 minutes while traffic flows)
   CONNECTED_WITHIN = 3.minutes
 
-  # { node id => devices connected now }: this app's own node live from
-  # WireGuard (one `wg show dump`, nothing written); the other nodes from the
-  # handshakes their syncs recorded (every NodeSync::STATS_EVERY: a device
-  # stays counted that long longer, never dropping out between two records).
-  # Its own from the database too when WireGuard can't be read.
-  def self.connected_counts(sync: nil)
-    counts = WireguardPeer.where(last_handshake_at: (NodeSync::STATS_EVERY + CONNECTED_WITHIN).ago..).group(:node_id).count
+  # what each connected peer is: a user's device, a server behind NAT
+  CONNECTED_KINDS = { 'VueScaffold::User' => :devices, 'Server' => :servers }.freeze
+
+  # { node id => peers connected now }: devices and servers behind NAT
+  # (connected_by_kind, added up)
+  def self.connected_counts(sync: nil) = connected_by_kind(sync:).transform_values { it.values.sum }
+
+  # { node id => { devices: n, servers: n } } connected now: this app's own
+  # node live from WireGuard (one `wg show dump`, nothing written); the other
+  # nodes from the handshakes their syncs recorded (every NodeSync::STATS_EVERY:
+  # a peer stays counted that long longer, never dropping out between two
+  # records). Its own from the database too when WireGuard can't be read.
+  def self.connected_by_kind(sync: nil)
+    counts = {}
+    WireguardPeer.joins(:wireguard_config).where(last_handshake_at: (NodeSync::STATS_EVERY + CONNECTED_WITHIN).ago..)
+                 .group(:node_id, 'wireguard_configs.configurable_type').count.each do |(node_id, type), count|
+      next unless (kind = CONNECTED_KINDS[type])
+
+      (counts[node_id] ||= { devices: 0, servers: 0 })[kind] += count
+    end
     if (node = sync&.node || local)
       live = begin
-        (sync || NodeSync.new(node)).connected_count
+        (sync || NodeSync.new(node)).connected_by_kind
       rescue NodeSync::Error, SystemCallError
         nil
       end
@@ -80,11 +93,18 @@ class Node < ApplicationRecord
     counts
   end
 
-  # the Exit nodes page's Connected column (Peers: those set up, connected or not)
+  # the Exit nodes page's Connected and Devices columns (Peers: those set up, connected or not)
   module ScaffoldColumns
     def node_connected_column(record, _config)
-      @connected_counts ||= Node.connected_counts
-      count = @connected_counts[record.id].to_i
+      @connected_by_kind ||= Node.connected_by_kind
+      count = @connected_by_kind.fetch(record.id, {}).values.sum
+      { value: count, sort_value: count }
+    end
+
+    # (users' devices alone: Connected less the servers behind NAT)
+    def node_devices_connected_column(record, _config)
+      @connected_by_kind ||= Node.connected_by_kind
+      count = @connected_by_kind.dig(record.id, :devices).to_i
       { value: count, sort_value: count }
     end
   end
@@ -122,13 +142,15 @@ class Node < ApplicationRecord
     {
       label: 'Exit nodes',
       menu: { name: 'vpn.nodes', parent: 'vpn', label: 'Exit nodes', icon: 'fa-door-open', order: 30 },
-      list: { columns: %i[name enabled endpoint listen_port tunnel_ipv4 tunnel_ipv6 synced_at sync_error wireguard_peers connected] },
+      list: { columns: %i[name enabled endpoint listen_port tunnel_ipv4 tunnel_ipv6 synced_at sync_error wireguard_peers connected devices_connected] },
       create: { columns: %i[name description enabled endpoint listen_port ipv4 ipv6 tunnel_ipv4 tunnel_ipv6 dns mtu] },
-      show: { columns: %i[name instance description enabled endpoint listen_port ipv4 ipv6 tunnel_ipv4 tunnel_ipv6 dns mtu synced_at sync_error wireguard_peers connected] },
+      show: { columns: %i[name instance description enabled endpoint listen_port ipv4 ipv6 tunnel_ipv4 tunnel_ipv6 dns mtu synced_at sync_error wireguard_peers connected devices_connected] },
       columns: {
         name: { description: 'its tunnel\'s name on devices (their .conf files): rename it freely; the machine finds its node by its own key (Runs as)' },
         instance: { label: 'Runs as', description: 'the machine it runs on: the key its app runs as (VPN_NODE, the deploy\'s vs_node); set by its deploy or first sync' },
         wireguard_peers: { label: 'Peers' },
+        connected: { description: 'peers connected now (a handshake in the last 3 minutes): users\' devices and servers behind NAT' },
+        devices_connected: { label: 'Devices', description: 'users\' devices connected now (Connected without the servers behind NAT)' },
         connected: { label: 'Connected' },
         synced_at: { label: 'Last synced' }
       }

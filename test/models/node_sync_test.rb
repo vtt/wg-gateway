@@ -422,14 +422,19 @@ class NodeSyncTest < ActiveSupport::TestCase
     other = Node.create!(name: 'hub9', endpoint: 'hub9.example.org', tunnel_ipv4: '10.90.0.0/24')
     sync = NodeSync.new(@hub, interface: "wg-test", dir: @dir, shell: @shell)
     now = Time.current.to_i
-    @shell.dump = ["priv\tpub\t51820\toff", "k1\tpsk\t1.2.3.4:5\t10.1.0.2/32\t#{now - 30}\t1\t2\toff",
-                   "k2\tpsk\t(none)\t10.1.0.3/32\t#{now - 600}\t1\t2\toff", "k3\tpsk\t(none)\t10.1.0.4/32\t0\t0\t0\toff"].join("\n")
-    assert_equal 1, sync.connected_count, 'a handshake 30 s ago; 10 min ago and never: not connected'
+    nas = @nas.wireguard_config.public_key
+    @shell.dump = ["priv\tpub\t51820\toff", "#{@laptop.public_key}\tpsk\t1.2.3.4:5\t10.1.0.2/32\t#{now - 30}\t1\t2\toff",
+                   "#{@phone.public_key}\tpsk\t(none)\t10.1.0.3/32\t#{now - 600}\t1\t2\toff", "k3\tpsk\t(none)\t10.1.0.4/32\t0\t0\t0\toff",
+                   "#{nas}\tpsk\t1.2.3.5:6\t10.1.0.5/32\t#{now - 20}\t1\t2\toff", "gone\tpsk\t(none)\t10.1.0.6/32\t#{now - 10}\t1\t2\toff"].join("\n")
+    assert_equal({ devices: 1, servers: 1 }, sync.connected_by_kind, 'a handshake 30 s ago; 10 min ago and never: not connected; a key of no config: not counted')
+    assert_equal 2, sync.connected_count
 
     @laptop.wireguard_peers.find_or_create_by!(node: other).update_columns(last_handshake_at: 6.minutes.ago) # (recorded 5 minutes apart: still connected)
     @laptop.wireguard_peers.find_by!(node: @hub).update_columns(last_handshake_at: 1.minute.ago) # (its own: WireGuard's word, not this)
-    assert_equal({ @hub.id => 1, other.id => 1 }, Node.connected_counts(sync:))
+    @nas.wireguard_config.wireguard_peers.find_by!(node: other).update_columns(last_handshake_at: 1.minute.ago)
+    assert_equal({ @hub.id => 2, other.id => 2 }, Node.connected_counts(sync:))
+    assert_equal({ @hub.id => { devices: 1, servers: 1 }, other.id => { devices: 1, servers: 1 } }, Node.connected_by_kind(sync:))
     @shell.fail_on = 'wg show'
-    assert_equal({ @hub.id => 1, other.id => 1 }, Node.connected_counts(sync:), 'WireGuard unreadable: its own from the database (its handshake recorded a minute ago)')
+    assert_equal({ @hub.id => { devices: 1, servers: 0 }, other.id => { devices: 1, servers: 1 } }, Node.connected_by_kind(sync:), 'WireGuard unreadable: its own from the database (its handshake recorded a minute ago)')
   end
 end
