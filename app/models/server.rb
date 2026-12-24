@@ -108,6 +108,10 @@ class Server < ApplicationRecord
                                       session:, path: WireguardConfig.vs_member_path('edit', id: tunnel.id), verb: 'GET', user: @user, current_user:)
       result = form.prepare || form.perform('edit')
       @json.merge!(result.json) if result.json
+      # (opened under this server's row: the client finds the row by the
+      # panel's id, the tunnel's otherwise, on no row here, and showed nothing)
+      panel = @json[:_panel_] || @json['_panel_']
+      panel[panel.key?(:id) ? :id : 'id'] = @record.id if panel
       respond(@json, result.status)
     end
 

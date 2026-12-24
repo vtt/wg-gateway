@@ -236,6 +236,7 @@ class DevicesTest < ScaffoldTestCase
     form = scaffold(:get, Server.vs_member_path('edit_tunnel', id: home.id))
     assert_equal 200, form.status
     panel = form.body['_panel_']
+    assert_equal home.id, panel['id'], 'opened under the server\'s row (the client finds it by this id)'
     assert_includes panel['components'].map { it['column'] }, 'allowed_ips'
     update = panel['buttons'].find { it['method'] == 'PUT' }
     assert_equal WireguardConfig.vs_member_path(id: tunnel.id), update['url'], 'saved on the tunnel'
