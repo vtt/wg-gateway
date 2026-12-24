@@ -72,7 +72,6 @@ class Team < ApplicationRecord
         team_servers: { label: 'Servers', description: 'Its servers: a route to the team reaches each' },
         access_routes: { label: 'Access routes' }
       },
-      sorting: { name: :asc },
       # (its context menu: a grant of the whole team; a group to read it)
       actions: AddsAccessRoutes::ACTION.merge(
         # (no confirm: its panel shows the group's name, which a confirm

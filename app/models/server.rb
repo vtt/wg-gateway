@@ -58,7 +58,6 @@ class Server < ApplicationRecord
         team_servers: { label: 'Teams', description: 'The teams it is in: their routes reach it' },
         wireguard_config: { label: 'Tunnel (behind NAT)' }
       },
-      sorting: { name: :asc },
       # (its context menu: a tunnel for a server behind NAT; the column links
       # to an existing one only, so a new one is made here, then edited there)
       actions: {

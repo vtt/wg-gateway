@@ -131,8 +131,7 @@ class Node < ApplicationRecord
         wireguard_peers: { label: 'Peers' },
         connected: { label: 'Connected' },
         synced_at: { label: 'Last synced' }
-      },
-      sorting: { name: :asc }
+      }
     }
   end
   def public_key = wireguard_config&.public_key

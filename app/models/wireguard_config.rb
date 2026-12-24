@@ -70,7 +70,6 @@ class WireguardConfig < ApplicationRecord
         wireguard_peers: { label: 'Tunnels' },
         public_key: { label: 'Public key' }
       },
-      sorting: { name: :asc },
       secrets: %i[private_key],
       actions: {
         regenerate: { type: :member, permission: 'regenerate', confirm: true, label: 'New keys', icon: 'fa-key',
