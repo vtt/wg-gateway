@@ -5,13 +5,13 @@ order: 25
 icon: fa-tag
 access: signed_in
 ---
-<p>With <strong>VPN names</strong>, a device reaches servers by a short name instead of an address: <code>ssh alex-home</code>, or <code>https://alex-home.vpn.internal</code> in a browser. Each exit node answers those names itself, with the address the server has <em>through that node</em>.</p>
+<p>With <strong>VPN names</strong>, a device reaches servers by a short name instead of an address: <code>ssh alex-home</code>, or <code>https://alex-home.vpn</code> in a browser. Each exit node answers those names itself, with the address the server has <em>through that node</em>.</p>
 
 <h3>Turning it on for a device</h3>
 <ol>
 <li>On <strong>Devices</strong>, open the device's menu, choose <strong>Edit</strong>, tick <strong>VPN names</strong> and save.</li>
 <li>Download the device's config again and import it in place of the old one (see <a href="#help:vpn.connecting">Connecting your devices</a>). Its tunnels say <strong>download again</strong> on Home until you do.</li>
-<li>Connect, and use the names: <code>alex-home</code> alone, or in full, <code>alex-home.vpn.internal</code>.</li>
+<li>Connect, and use the names in full: <code>alex-home.vpn</code>, <code>nas.home.vpn</code>.</li>
 </ol>
 <p>It's off by default, and each device is set on its own: tick it on the devices where names are worth it.</p>
 
@@ -39,7 +39,8 @@ access: signed_in
 <h3>The names</h3>
 <ul>
 <li>A DNS name is lowercase letters, digits and hyphens, with dots between parts: <code>alex-home</code>, <code>db1</code>, <code>nas.home</code>. Each server has its own.</li>
-<li>Every name ends in the VPN's zone, <code>vpn.internal</code>, which the devices also search: typing <code>alex-home</code> finds <code>alex-home.vpn.internal</code>. <code>.internal</code> is reserved for private networks, so it never clashes with a real domain.</li>
+<li>Every name ends in the VPN's zone, <code>.vpn</code>: <code>alex-home.vpn</code>. Use the full name, in browsers above all: a server's certificate (self-signed, say) must carry that full name for the browser to match it.</li>
+<li>The devices also search the zone, so a one-part name works alone (<code>ssh alex-home</code>). A name with a dot in it (<code>nas.home</code>) needs the zone typed on Windows, which never adds it to such names; macOS and Linux add it.</li>
 <li>A name given or changed works within a minute on every exit node; no device needs a new download for it.</li>
 </ul>
 
@@ -47,6 +48,6 @@ access: signed_in
 <ul>
 <li>The device must have <strong>VPN names</strong> ticked, and its tunnels a download made since (Home shouldn't say <strong>download again</strong>).</li>
 <li>The server must have a <strong>DNS name</strong>, be enabled, and have a single address (or a tunnel, behind NAT).</li>
-<li>Ask the exit node directly. Connected through <code>helsinki</code> (tunnel address <code>10.102.0.1</code>): <code>nslookup alex-home.vpn.internal 10.102.0.1</code>. An answer there but not otherwise means the device isn't using the node's DNS: download its config again.</li>
+<li>Ask the exit node directly. Connected through <code>helsinki</code> (tunnel address <code>10.102.0.1</code>): <code>nslookup alex-home.vpn 10.102.0.1</code>. An answer there but not otherwise means the device isn't using the node's DNS: download its config again.</li>
 <li>Nothing resolves at all while connected: that node's name service may be down. Connect through another node, and tell an administrator (Home's <strong>Services</strong> shows <strong>DNS (VPN names)</strong> on each node).</li>
 </ul>

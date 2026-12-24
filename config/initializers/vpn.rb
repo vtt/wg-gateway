@@ -4,10 +4,10 @@
 Rails.application.config.x.vpn.interface = ENV.fetch('VPN_INTERFACE', 'wg-vpn')
 Rails.application.config.x.vpn.dir = Pathname(ENV.fetch('VPN_DIR', Rails.root.join('storage/wireguard').to_s))
 # the zone the exit nodes' resolver answers for: each server's name in it
-# (alex-home.vpn.internal), for the devices that look names up through it
+# (alex-home.vpn), for the devices that look names up through it
 # (VPN names). Not .local (mDNS: devices don't ask DNS for it). The deploy
 # sets the same in the resolver's unit (set :vpn_dns_zone)
-Rails.application.config.x.vpn.dns_zone = ENV.fetch('VPN_DNS_ZONE', 'vpn.internal')
+Rails.application.config.x.vpn.dns_zone = ENV.fetch('VPN_DNS_ZONE', 'vpn')
 # the most devices a user may have
 Rails.application.config.x.vpn.max_devices = ENV.fetch('VPN_MAX_DEVICES', 10).to_i
 

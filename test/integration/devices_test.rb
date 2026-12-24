@@ -252,7 +252,7 @@ class DevicesTest < ScaffoldTestCase
     assert_includes form_columns(scaffold(:get, "#{DEVICES}/#{@laptop.id}/edit")), 'vpn_dns'
     assert_equal 200, scaffold(:put, "#{DEVICES}/#{@laptop.id}", { vpn_dns: true, lock_version: @laptop.lock_version }).status
     conf = @laptop.reload.wireguard_peers.find_by(node: @hub1).to_conf
-    assert_includes conf, 'DNS = 10.10.0.1, vpn.internal'
+    assert_match(/^DNS = 10\.10\.0\.1, vpn$/, conf)
 
     home = Server.create!(name: 'home-server')
     home.create_wireguard_config!

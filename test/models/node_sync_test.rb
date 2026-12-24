@@ -120,9 +120,9 @@ class NodeSyncTest < ActiveSupport::TestCase
     @web.update!(dns_name: 'web')                                               # (secret has none: not named)
     nas = peer(@nas.wireguard_config)
     assert_equal [ "# the servers' names on hub1 (NodeSync: VPN names)",
-                   '203.0.113.20 alex-nas.vpn.internal',
-                   "#{nas.ipv4} nas.home.vpn.internal", "#{nas.ipv6} nas.home.vpn.internal",
-                   '203.0.113.5 web.vpn.internal', '2001:db8::5 web.vpn.internal' ], sync.dns_hosts.lines.map(&:chomp)
+                   '203.0.113.20 alex-nas.vpn',
+                   "#{nas.ipv4} nas.home.vpn", "#{nas.ipv6} nas.home.vpn",
+                   '203.0.113.5 web.vpn', '2001:db8::5 web.vpn' ], sync.dns_hosts.lines.map(&:chomp)
 
     sync.apply!
     path = @dir.join('dns', 'hosts')
@@ -133,7 +133,7 @@ class NodeSyncTest < ActiveSupport::TestCase
     assert_equal Time.at(0), File.mtime(path), 'unchanged: not written (the resolver reads it at each write)'
     @web.update!(dns_name: 'www')
     sync.apply!
-    assert_includes File.read(path), '203.0.113.5 www.vpn.internal'
+    assert_includes File.read(path), '203.0.113.5 www.vpn'
   end
 
   test 'a server\'s DNS name: DNS labels, lowercased, blank for none, one server each' do
@@ -148,11 +148,10 @@ class NodeSyncTest < ActiveSupport::TestCase
   end
 
   test 'VPN names on a device: its DNS the node\'s own addresses and the zone; others keep the node\'s DNS' do
-    assert_includes peer(@laptop).to_conf, 'DNS = 10.10.0.1'
-    refute_includes peer(@laptop).to_conf, 'vpn.internal'
+    assert_match(/^DNS = 10\.10\.0\.1$/, peer(@laptop).to_conf, 'without VPN names: the node\'s DNS, no zone')
     @laptop.update!(vpn_dns: true)
     conf = peer(@laptop.reload).to_conf
-    assert_includes conf, 'DNS = 10.10.0.1, fd10:10::1, vpn.internal'
+    assert_match(/^DNS = 10\.10\.0\.1, fd10:10::1, vpn$/, conf)
     assert_match %r{^AllowedIPs = .*10\.10\.0\.1/32, fd10:10::1/128$}, conf, 'the node itself routed into the tunnel: its lookups reach it'
     assert_not @nas.wireguard_config.update(vpn_dns: true), 'a device\'s only'
   end

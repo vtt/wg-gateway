@@ -45,7 +45,7 @@ set :vpn_interface, 'wg-vpn'
 set :vpn_dir, -> { "#{shared_path}/wireguard" }
 # the zone of the servers' names, answered by each node's resolver (VPN
 # names: the vpn-dns unit) for the devices that ask it
-set :vpn_dns_zone, 'vpn.internal'
+set :vpn_dns_zone, 'vpn'
 set :linked_dirs, %w[log tmp/pids tmp/cache tmp/sockets storage public/vite]
 # (each server's own; replication.yml written by vue_scaffold's replication:nodes from the stage file;
 # sso.yml its single sign-on providers, written commented out the first time: config/sso.yml.example;
