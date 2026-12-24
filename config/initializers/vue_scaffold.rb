@@ -29,10 +29,10 @@ Rails.application.config.to_prepare do
     config.parent_mailer = 'ApplicationMailer'
 
     # Where an IP address is, for the audit trail, sessions and security
-    # emails: "City, Region (CC)", or nil when unknown. Set up an IP2Location
-    # database (free LITE edition available) as the README's "IP locations"
-    # section shows, then:
-    # config.ip2location = ->(ip) { IpLocation.lookup(ip) }
+    # emails: "City, Region (CC)", or nil when unknown: IP2Location's DB3 LITE
+    # database, each node's own copy (UpdateGeoIPJob fetches it with the
+    # credentials' ip2location_token; none yet: no places)
+    config.ip2location = ->(ip) { GeoIP.location(ip) }
 
     # Single sign-on with any OpenID Connect provider (README: Single sign-on).
     # Register https://<your host>/sessions/authorize as the redirect URI

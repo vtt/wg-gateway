@@ -355,9 +355,10 @@ namespace :setup do
         key_file = %w[id_ed25519.pub id_ecdsa.pub id_rsa.pub].map { |name| "#{ENV['HOME']}/.ssh/#{name}" }.find { |path| File.exist?(path) } or abort 'no public key in ~/.ssh (id_ed25519.pub, id_ecdsa.pub, id_rsa.pub)'
         upload!(StringIO.new(File.read(key_file)), "/home/#{server.user}/.ssh/authorized_keys")
       end
-      unless %w[/usr/bin/git /usr/bin/lsb_release /usr/bin/curl /usr/bin/gpg].all? { |file| test("[ -x #{file} ]") }
+      # (unzip: UpdateGeoIPJob unpacks IP2Location's database)
+      unless %w[/usr/bin/git /usr/bin/lsb_release /usr/bin/curl /usr/bin/gpg /usr/bin/unzip].all? { |file| test("[ -x #{file} ]") }
         info 'Installing Git and system tools ...'
-        sudo 'apt-get update && DEBIAN_FRONTEND=noninteractive apt-get -y install git lsb-release curl gnupg ca-certificates'
+        sudo 'apt-get update && DEBIAN_FRONTEND=noninteractive apt-get -y install git lsb-release curl gnupg ca-certificates unzip'
       end
       pgdg_repository!
       unless test("[ -x /usr/lib/postgresql/#{fetch :postgresql_version}/bin/psql ]")

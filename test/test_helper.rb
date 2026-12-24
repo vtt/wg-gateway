@@ -1,6 +1,7 @@
 ENV["RAILS_ENV"] ||= "test"
 require_relative "../config/environment"
 require "rails/test_help"
+require "webmock/minitest" # (no real HTTP: IP2Location's download stubbed)
 Dir[File.expand_path('support/**/*.rb', __dir__)].each { require it }
 
 module ActiveSupport
