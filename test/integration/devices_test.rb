@@ -165,7 +165,7 @@ class DevicesTest < ScaffoldTestCase
     # bob: in no group, so no access
     sign_in(@bob, PASSWORD)
     phone = @phone.wireguard_peers.find_by!(node: @hub1)
-    assert_equal 'AllowedIPs = ', phone.to_conf[/AllowedIPs = .*/], 'what WireGuard would refuse'
+    assert_equal 'AllowedIPs = 10.10.0.1/32', phone.to_conf[/AllowedIPs = .*/], 'no server: only the node itself (its DNS)'
     [ WireguardPeer.vs_member_path('download_ready', id: phone.id), WireguardConfig.vs_member_path('download_all_ready', id: @phone.id) ].each do |path|
       refused = scaffold(:get, path)
       assert_equal 200, refused.status, 'not a failure: the message shows'

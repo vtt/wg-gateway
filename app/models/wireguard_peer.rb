@@ -148,7 +148,7 @@ class WireguardPeer < ApplicationRecord
   def to_conf(routes = self.routes)
     config = wireguard_config
     interface, peer = conf_settings
-    peer.insert(3, "AllowedIPs = #{routes.join(', ')}")
+    peer.insert(3, "AllowedIPs = #{(routes.map(&:to_s) + dns_routes).uniq.join(', ')}")
     "# #{config.to_label} via #{node.to_label}\n[Interface]\n#{interface.join("\n")}\n\n[Peer]\n#{peer.join("\n")}\n"
   end
 
@@ -173,6 +173,14 @@ class WireguardPeer < ApplicationRecord
     [ (node.address_ipv4 if ipv4), (node.address_ipv6 if ipv6) ].compact.map(&:to_s) + [ Rails.application.config.x.vpn.dns_zone ]
   end
 
+  # the node's own addresses its DNS names (VPN names: its resolver),
+  # routed into the tunnel: the device's routes are its servers alone, so
+  # its lookups would go out of its own connection, to nothing
+  def dns_routes
+    [ ([ node.address_ipv4, 32 ] if ipv4), ([ node.address_ipv6, 128 ] if ipv6) ].compact
+                                                                            .select { |address, _| dns.include?(address.to_s) }.map { |address, bits| "#{address}/#{bits}" }
+  end
+
   # a server's masquerade (wg-quick, Linux): what comes in from this node's
   # tunnel subnet leaves through whichever interface isn't the tunnel (its
   # LAN's, whatever its name) as the server itself; forwarding on. Scoped to
@@ -194,7 +202,7 @@ class WireguardPeer < ApplicationRecord
 
   # a digest of all its config but its routes: a change in it (a key, an
   # address, the endpoint, DNS, MTU) leaves the device's copy not working
-  def settings_digest = Digest::SHA256.hexdigest(conf_settings.flatten.join("\n"))
+  def settings_digest = Digest::SHA256.hexdigest((conf_settings.flatten + dns_routes).join("\n")) # (its DNS route with it: a copy without it resolves nothing)
 
   # downloaded now, with these routes (the ones in the file sent): the app's
   # own record, written for its owner (who may only read and download it)

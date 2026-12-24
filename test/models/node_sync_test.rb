@@ -151,7 +151,9 @@ class NodeSyncTest < ActiveSupport::TestCase
     assert_includes peer(@laptop).to_conf, 'DNS = 10.10.0.1'
     refute_includes peer(@laptop).to_conf, 'vpn.internal'
     @laptop.update!(vpn_dns: true)
-    assert_includes peer(@laptop.reload).to_conf, 'DNS = 10.10.0.1, fd10:10::1, vpn.internal'
+    conf = peer(@laptop.reload).to_conf
+    assert_includes conf, 'DNS = 10.10.0.1, fd10:10::1, vpn.internal'
+    assert_match %r{^AllowedIPs = .*10\.10\.0\.1/32, fd10:10::1/128$}, conf, 'the node itself routed into the tunnel: its lookups reach it'
     assert_not @nas.wireguard_config.update(vpn_dns: true), 'a device\'s only'
   end
 
