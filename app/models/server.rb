@@ -61,6 +61,8 @@ class Server < ApplicationRecord
       # (its context menu: a tunnel for a server behind NAT; the column links
       # to an existing one only, so a new one is made here, then edited there)
       actions: {
+        # (one row or the marked ones: a form picking the team; already in it: skipped)
+        add_to_team: { type: :member, batch: true, label: 'Add to team', icon: 'fa-sitemap' },
         add_tunnel: { type: :member, label: 'Add tunnel (behind NAT)', icon: 'fa-network-wired', confirm: true, hidden: true,
                       confirm_text: 'Add a WireGuard tunnel for this server? It connects out to every exit node; set the networks behind it (allowed IPs) with Edit tunnel afterwards.' },
         # (the column's link opens the tunnel's Show only: its form from here)
@@ -71,6 +73,12 @@ class Server < ApplicationRecord
         download_tunnel_ready: { type: :member, menu: false, hidden: true }
       }
     }
+  end
+
+  # (offered to whoever may put servers in teams, on the servers they may read;
+  # each link checked again as any TeamServer create)
+  def self.add_to_team_authorized_for?(user, record = nil, options = {})
+    TeamServer.authorized_for?(user, 'create') && (record.nil? || record.authorized_for?(user, 'read'))
   end
 
   # (offered on a server with no tunnel yet, to whoever may make one: site admins)
@@ -115,6 +123,31 @@ class Server < ApplicationRecord
       respond(@json, result.status)
     end
 
+    # GET: the form picking the team (or its select, searched or paged); POST:
+    # the servers put in it (its row, or the marked rows the form carries)
+    def action_add_to_team
+      ids = @record ? [ @record.id ] : Array(params['_batch_']).filter_map { it['id'] if it.respond_to?(:key?) }.presence || Array(params['server_ids'])
+      servers = Server.where(id: ids).select { @model.add_to_team_authorized_for?(@user, it) }
+      return unauthorized if servers.empty?
+      return add_to_team_panel(servers) unless @verb == 'POST'
+
+      team = Team.find_by(id: params['team_id'])
+      unless team&.authorized_for?(@user, 'read')
+        @json['errors'] = { 'team_id' => [ 'Pick a team' ] }
+        return respond(@json, :not_acceptable)
+      end
+      added = servers.reject { team.team_servers.exists?(server_id: it.id) }.select do |server|
+        link = TeamServer.new(team:, server:)
+        link.authorized_for?(@user, 'create') && link.save
+      end
+      kept = servers.size - added.size
+      @status = "Added to #{team.name}: #{added.size} server#{'s' unless added.size == 1}#{" (#{kept} already in it or not allowed)" if kept.positive?}"
+      @json['_message_'] = { label: 'Add to team', text: ERB::Util.html_escape(@status), css_class: added.any? ? 'is-success' : 'is-info' }
+      @json['_refresh_'] = true # (their Teams column)
+      @json['_unmark_'] = true
+      respond(@json, added.any? ? :created : :ok)
+    end
+
     def action_add_tunnel
       return unauthorized unless @model.add_tunnel_authorized_for?(@user, @record)
 
@@ -125,6 +158,34 @@ class Server < ApplicationRecord
       respond(@json, :created)
     rescue ActiveRecord::RecordInvalid => e
       @json['_message_'] = { label: 'Add tunnel', text: ERB::Util.html_escape(e.record.errors.full_messages.to_sentence), css_class: 'is-danger' }
+      respond(@json, :ok)
+    end
+
+    private
+
+    # the team picked from those the user may read (the gem's select,
+    # searched and paged); the servers named, and carried by the button
+    def add_to_team_panel(servers)
+      refreshed = params['_refresh_'].is_a?(String) ? (JSON.parse(params['_refresh_']) rescue {}) : {}
+      team_id = refreshed['team'].then { it['value'] if it.is_a?(Hash) }
+      options = refreshed.transform_values { it.is_a?(Hash) ? it : {} }
+      choices = select_records(Team, Team.authorized_query(@user), value: team_id,
+                                     search: select_search({ search: options.transform_values { it['search'] }.compact }, 'team_id'),
+                                     offset: select_offset({ offset: options.transform_values { it['offset'] }.compact }, 'team_id'))
+      names = servers.map(&:name).sort
+      team = { 'batched' => nil, 'column' => 'team', 'label' => 'Team', 'value' => team_id, 'ui' => 'select',
+               'options' => { 'description' => 'Its routes reach these servers too', 'required' => true, 'error' => nil, 'input' => false }.merge(choices).merge('column' => 'team_id'), 'validated' => true }
+      list = { 'batched' => nil, 'column' => 'servers', 'label' => 'Servers', 'value' => names.join(', '), 'ui' => 'string',
+               'options' => { 'description' => nil, 'required' => false, 'error' => nil, 'input' => false, 'column' => 'servers', 'readonly' => true }, 'validated' => true }
+      path = @record ? @model.vs_member_path('add_to_team', id: @record.id) : @model.vs_member_path('add_to_team', id: 0)
+      only = form_only
+      @json['_panel_'] = {
+        id: @record&.id, model: @model.name, path:, refresh_params: { server_ids: servers.map(&:id) },
+        buttons: [ { label: I18n.t('scaffold.buttons.add', default: 'Add'), method: 'POST', url: path, primary: true, params: { server_ids: servers.map(&:id) } },
+                   { label: I18n.t('scaffold.buttons.cancel'), cancel: true } ],
+        components: [ team, list ].select { only.nil? || only.include?(it['column']) },
+        label: names.size == 1 ? "Add #{names.first} to a team" : "Add #{names.size} servers to a team", groups: []
+      }
       respond(@json, :ok)
     end
   end
