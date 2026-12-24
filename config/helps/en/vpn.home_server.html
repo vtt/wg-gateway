@@ -28,6 +28,7 @@ access: signed_in
 <li><strong>VPN › Servers › New</strong>: a server such as <code>alex-home</code>, with <em>no</em> IPv4 or IPv6 address. Add it to the team: on the server's menu, <strong>Add to team</strong>, and pick the team (or the server's <strong>Teams</strong>, or the team's <strong>Servers</strong>).</li>
 <li>On the server's menu, <strong>Add tunnel (behind NAT)</strong>.</li>
 <li>Then <strong>Edit tunnel (behind NAT)</strong>, and set <strong>Allowed IPs</strong> to <code>192.168.201.1/32</code>. Leave <strong>Masquerade</strong> off: the address is on the home server itself. Save.</li>
+<li>Optionally, give the server a <strong>DNS name</strong> such as <code>alex-home</code> (its <strong>Edit</strong>): devices with <a href="#help:vpn.names">VPN names</a> then reach it as <code>alex-home</code>, at its address on whichever exit node they use.</li>
 </ol>
 
 <h3>3. Download the home server's tunnel (you)</h3>
@@ -78,7 +79,7 @@ sudo ufw allow from 10.101.0.0/16</pre></li>
 <ol>
 <li>On Home, <strong>My access</strong> now lists your home server. Your laptop's tunnels say <strong>download again</strong>: its copy doesn't route <code>192.168.201.1</code> yet.</li>
 <li>Download the laptop's config again (<strong>Devices</strong>, its menu, <strong>Download all</strong>), delete the old tunnels in the WireGuard app, and import the new ones (see <a href="#help:vpn.connecting">Connecting your devices</a>).</li>
-<li>Connect to any exit node and reach the home server at <code>192.168.201.1</code>: <code>ssh 192.168.201.1</code>, or <code>https://192.168.201.1</code> in a browser.</li>
+<li>Connect to any exit node and reach the home server at <code>192.168.201.1</code>: <code>ssh 192.168.201.1</code>, or <code>https://192.168.201.1</code> in a browser. With a DNS name and <a href="#help:vpn.names">VPN names</a> ticked on the laptop: <code>ssh alex-home</code>.</li>
 </ol>
 <p>Everyone else in the team's group does the same step 5 on their own devices. They get an email asking them to download again the next time they connect.</p>
 
@@ -88,6 +89,7 @@ sudo ufw allow from 10.101.0.0/16</pre></li>
 <li>On the home server, <code>ip address show dev lo</code> should list <code>192.168.201.1/32</code>.</li>
 <li>Your laptop's tunnel must be a fresh download: <strong>My tunnels</strong> on Home shouldn't say <strong>download again</strong>.</li>
 <li>Its firewall must let in the exit nodes' tunnel subnets (step 4).</li>
+<li>By name it doesn't answer, but by address it does: see <a href="#help:vpn.names">VPN names</a> (<strong>If a name doesn't resolve</strong>).</li>
 <li>Another machine at home doesn't answer: its address must be in the tunnel's <strong>Allowed IPs</strong> and <strong>Masquerade</strong> ticked, and the home server's tunnels a download made since. <code>sudo iptables -t nat -S POSTROUTING</code> on the home server should list a <code>MASQUERADE</code> rule for each exit node's tunnel subnet.</li>
 <li>If the home server was offline a while, its tunnels reconnect by themselves within a minute of it being back.</li>
 </ul>

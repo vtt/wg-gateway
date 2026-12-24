@@ -25,7 +25,7 @@ target: Node
 <li><strong>Runs as</strong> (on its <strong>Show</strong>): the machine the node runs on, set when the node is deployed or first syncs. It doesn't change.</li>
 <li><strong>IPv4</strong> and <strong>IPv6</strong>: the node's public addresses: what servers see VPN users' connections come from, and allow in their firewalls.</li>
 <li><strong>Tunnel IPv4</strong> and <strong>Tunnel IPv6</strong>: give each node its own subnet, such as <code>10.100.0.0/16</code>, <code>10.101.0.0/16</code>, <code>10.102.0.0/16</code>. They can't overlap one another, a server's address or networks, or the replication network. They can't change while the node has peers.</li>
-<li><strong>DNS</strong>: DNS servers set on devices while connected through this node; empty to leave the devices' own.</li>
+<li><strong>DNS</strong>: DNS servers set on devices while connected through this node; empty to leave the devices' own. A device with <a href="#help:vpn.names">VPN names</a> ticked uses the node's own name service instead (at its tunnel address), which passes other names on to the node's DNS.</li>
 <li><strong>MTU</strong>: leave it empty unless connections stall on some networks; then try <code>1380</code> or lower.</li>
 </ul>
 <p>Changing the endpoint, port, DNS or MTU changes every device's config: users are told to download again (see <a href="#help:vpn.connecting">Connecting your devices</a>).</p>

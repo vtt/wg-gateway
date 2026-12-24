@@ -15,7 +15,7 @@ target: Server
 <h3>Setting it up</h3>
 <ol>
 <li><strong>Teams › New</strong>: a team such as "Home network", then <strong>Create security group</strong> on it, and add its owner to the group.</li>
-<li><strong>Servers › New</strong>: a server such as "home-server", with <em>no</em> address, and add it to that team (<strong>Add to team</strong> on its menu).</li>
+<li><strong>Servers › New</strong>: a server such as "home-server", with <em>no</em> address, and add it to that team (<strong>Add to team</strong> on its menu). Give it a <strong>DNS name</strong> too if it should be reached by name: its address differs on each exit node, so <a href="#help:vpn.names">VPN names</a> are the only way to name it.</li>
 <li>On the server's menu, <strong>Add tunnel (behind NAT)</strong>.</li>
 <li>Then <strong>Edit tunnel (behind NAT)</strong>, and set its <strong>Allowed IPs</strong>: the networks behind it that users may reach. Leave it empty to reach the machine alone, at its tunnel addresses. If they're other machines, tick <strong>Masquerade</strong> too (below).</li>
 <li>The owner chooses <strong>Download tunnel</strong> on the server's menu: a zip with one <code>.conf</code> per exit node.</li>

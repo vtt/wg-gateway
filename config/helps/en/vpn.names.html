@@ -1,0 +1,52 @@
+---
+title: VPN names
+parent: vpn
+order: 25
+icon: fa-tag
+access: signed_in
+---
+<p>With <strong>VPN names</strong>, a device reaches servers by a short name instead of an address: <code>ssh alex-home</code>, or <code>https://alex-home.vpn.internal</code> in a browser. Each exit node answers those names itself, with the address the server has <em>through that node</em>.</p>
+
+<h3>Turning it on for a device</h3>
+<ol>
+<li>On <strong>Devices</strong>, open the device's menu, choose <strong>Edit</strong>, tick <strong>VPN names</strong> and save.</li>
+<li>Download the device's config again and import it in place of the old one (see <a href="#help:vpn.connecting">Connecting your devices</a>). Its tunnels say <strong>download again</strong> on Home until you do.</li>
+<li>Connect, and use the names: <code>alex-home</code> alone, or in full, <code>alex-home.vpn.internal</code>.</li>
+</ol>
+<p>It's off by default, and each device is set on its own: tick it on the devices where names are worth it.</p>
+
+<h3>What changes on the device</h3>
+<ul>
+<li>While it's connected, <em>all</em> the device's name lookups go to the exit node, websites included. The node passes the names it doesn't know on to the internet's DNS, so browsing works as before.</li>
+<li>If that exit node is down, nothing resolves until you disconnect or connect through another node. That's the reason it's off by default.</li>
+<li>Lookups may be a little slower from far away: each new name makes a trip to the node first (then it's remembered).</li>
+<li>On hotel or guest Wi-Fi with a sign-in page, sign in first, then connect.</li>
+<li>Every server's name is answered, including ones you can't reach. What you can reach doesn't change: that's still your groups' access.</li>
+</ul>
+
+<h3>Which servers get a name</h3>
+<p>A server has a name only when an administrator gives it a <strong>DNS name</strong> (see <a href="#help:vpn.servers">Servers</a>). Names help where there's no usable public one:</p>
+<table class="table is-narrow is-bordered">
+<thead><tr><th>Kind of server</th><th>Give it a DNS name?</th></tr></thead>
+<tbody>
+<tr><td><strong>Behind NAT</strong> (a home server)</td><td><strong>Yes: its main use.</strong> Its address differs on each exit node (<code>10.101.0.4</code> through one, <code>10.102.0.4</code> through another), so no public record could be right. Only the node's own answer is.</td></tr>
+<tr><td><strong>A private address</strong> only the exit nodes reach (<code>10.0.2.15</code> on a node's own network)</td><td><strong>Often.</strong> Public DNS could hold a private address, but that publishes the internal layout, and a private DNS on that network can't usually be reached from users' devices. A DNS name gives <code>ssh db1</code> without either.</td></tr>
+<tr><td><strong>A public address with a public name</strong> (<code>web.example.org</code>)</td><td><strong>No: use its public name.</strong> It already works, with or without VPN names, and the VPN still carries the traffic (the server's address is in the device's routes). Leave its DNS name blank.</td></tr>
+</tbody>
+</table>
+<p>A server whose address is a whole network (<code>10.0.2.0/24</code>) can't be named: there's no single address to give.</p>
+
+<h3>The names</h3>
+<ul>
+<li>A DNS name is lowercase letters, digits and hyphens, with dots between parts: <code>alex-home</code>, <code>db1</code>, <code>nas.home</code>. Each server has its own.</li>
+<li>Every name ends in the VPN's zone, <code>vpn.internal</code>, which the devices also search: typing <code>alex-home</code> finds <code>alex-home.vpn.internal</code>. <code>.internal</code> is reserved for private networks, so it never clashes with a real domain.</li>
+<li>A name given or changed works within a minute on every exit node; no device needs a new download for it.</li>
+</ul>
+
+<h3>If a name doesn't resolve</h3>
+<ul>
+<li>The device must have <strong>VPN names</strong> ticked, and its tunnels a download made since (Home shouldn't say <strong>download again</strong>).</li>
+<li>The server must have a <strong>DNS name</strong>, be enabled, and have a single address (or a tunnel, behind NAT).</li>
+<li>Ask the exit node directly. Connected through <code>helsinki</code> (tunnel address <code>10.102.0.1</code>): <code>nslookup alex-home.vpn.internal 10.102.0.1</code>. An answer there but not otherwise means the device isn't using the node's DNS: download its config again.</li>
+<li>Nothing resolves at all while connected: that node's name service may be down. Connect through another node, and tell an administrator (Home's <strong>Services</strong> shows <strong>DNS (VPN names)</strong> on each node).</li>
+</ul>

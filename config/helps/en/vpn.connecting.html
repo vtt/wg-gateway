@@ -11,6 +11,7 @@ access: signed_in
 <ol>
 <li>Open <strong>Devices</strong> from the menu, and choose <strong>New</strong>.</li>
 <li>Give it a <strong>Name</strong> you'll recognize, such as <code>work-laptop</code> or <code>phone</code>. Your devices' names must differ from one another.</li>
+<li>Optionally, tick <strong>VPN names</strong> to reach servers by name (see <a href="#help:vpn.names">VPN names</a>). You can change it later; the device then needs a new download.</li>
 <li>Save. The device gets its own keys and an address on every exit node.</li>
 </ol>
 <p>Add a separate device for each phone, laptop or computer. Don't import one config on two devices: they would keep pushing each other off the tunnel. You may have up to 10 devices. Delete one you no longer use to make room.</p>
@@ -68,14 +69,14 @@ access: signed_in
 <ul>
 <li>In the WireGuard app, the tunnel shows a <strong>latest handshake</strong> a few seconds after you connect. No handshake at all means the device can't reach the exit node (see <a href="#help:vpn.troubleshooting">When it doesn't connect</a>).</li>
 <li>On <a href="#help:vpn.home">Home</a>, <strong>My tunnels</strong> shows the tunnel's <strong>Last connected</strong> time within about a minute, and <strong>My access</strong> lists the servers you can reach.</li>
-<li>Open one of those servers by its address, as you would on the office network.</li>
+<li>Open one of those servers by its address, as you would on the office network (or by its name, with <a href="#help:vpn.names">VPN names</a>).</li>
 </ul>
 
 <h3>Downloading again</h3>
 <p>The config on your device is a copy made when you downloaded it. It doesn't change by itself, so download and import it again when:</p>
 <ul>
 <li>you've been given <strong>more servers</strong> (a new group, or new servers in your teams): your copy doesn't route them yet;</li>
-<li>a tunnel's settings changed (its keys, an exit node's address or port, its DNS);</li>
+<li>a tunnel's settings changed (its keys, an exit node's address or port, its DNS), or you ticked or unticked <strong>VPN names</strong> on the device;</li>
 <li>a new exit node was added (it's in a new download only);</li>
 <li>you used <strong>New keys</strong> on the device.</li>
 </ul>

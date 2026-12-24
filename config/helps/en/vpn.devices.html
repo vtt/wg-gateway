@@ -25,12 +25,7 @@ target: WireguardConfig
 </ul>
 
 <h3>VPN names</h3>
-<p>Tick <strong>VPN names</strong> on a device to reach servers by name instead of by address: <code>ssh alex-home</code>, or <code>https://alex-home.vpn.internal</code> in a browser. The names are the servers' <strong>DNS names</strong>, which administrators give them (a server without one has no name). A server behind NAT answers at its address on the exit node you're connected to.</p>
-<ul>
-<li>Download the device's config again after ticking or unticking it, and import it in place of the old one.</li>
-<li>While the device is connected, <em>all</em> its name lookups go through the exit node, websites included. If that node is down, nothing resolves until you disconnect or connect through another node. That's why it's off by default: tick it on the devices where names are worth it.</li>
-<li>Every server's name is answered, including ones you can't reach; what you can reach doesn't change.</li>
-</ul>
+<p>Tick <strong>VPN names</strong> on a device (<strong>Edit</strong>) to reach servers by name: <code>ssh alex-home</code>. Download its config again afterwards. While it's connected, all its name lookups then go through the exit node. See <a href="#help:vpn.names">VPN names</a> for what that changes, and which servers have names.</p>
 
 <h3>The Tunnels list</h3>
 <ul>

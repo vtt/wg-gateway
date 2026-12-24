@@ -20,10 +20,13 @@ access: signed_in
 <ul>
 <li>On Home, check that <strong>My access</strong> lists the server. If it doesn't, you don't have access to it: ask an administrator for the group that reaches its team.</li>
 <li>If it's listed but the tunnel says <strong>download again</strong>, your copy doesn't route it yet: download and import again.</li>
-<li>Use the address <strong>My access</strong> shows. A name may resolve to another address from where you are.</li>
+<li>Use the address <strong>My access</strong> shows. A name may resolve to another address from where you are. A short name (<code>alex-home</code>) works only on a device with <a href="#help:vpn.names">VPN names</a> ticked.</li>
 <li>A local network that uses the same addresses as the server (a home router on <code>10.0.0.x</code>, say) can hide it. Try from another network, and tell an administrator.</li>
 <li>The server itself must accept connections from the exit nodes: its own firewall may need to allow them.</li>
 </ul>
+
+<h3>Names stop working while connected</h3>
+<p>On a device with <a href="#help:vpn.names">VPN names</a> ticked, every name goes through the exit node while connected. If websites stop resolving too, that node's name service may be down: connect through another node, or disconnect, and tell an administrator. A device without VPN names isn't affected.</p>
 
 <h3>Only some of my traffic goes through the VPN</h3>
 <p>That's by design: only the servers you've been granted go through it. Your web browsing and everything else goes out through your own connection, as without the VPN.</p>
