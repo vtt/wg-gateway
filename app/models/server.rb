@@ -41,7 +41,15 @@ class Server < ApplicationRecord
     VueScaffold.denied_query?(query) ? theirs : query.or(theirs)
   end
 
+  # its name in the exit nodes' resolver (VPN names: <dns_name>.<zone>), short
+  # and of its own (the name describes it): DNS labels, lowercase letters,
+  # digits and hyphens, dots between them; blank: none, not named
+  DNS_NAME = /\A[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)*\z/
+  normalizes :dns_name, with: ->(value) { value.strip.downcase.delete_suffix('.').presence }
+
   validates :name, presence: true, uniqueness: true
+  validates :dns_name, format: { with: DNS_NAME, message: 'is lowercase letters, digits and hyphens (dots between parts), each part at most 63, not starting or ending with a hyphen' },
+                       length: { maximum: 200 }, uniqueness: true, allow_nil: true
   validate :address_families
 
   def to_label = name
@@ -52,9 +60,10 @@ class Server < ApplicationRecord
         { name: 'vpn', label: 'VPN', icon: 'fa-network-wired', order: 100 }, # (site admins, and the groups granted these models)
         { name: 'vpn.servers', parent: 'vpn', label: 'Servers', icon: 'fa-server', order: 10 }
       ],
-      list: { columns: %i[name team_servers enabled ipv4 ipv6 description wireguard_config] },
-      create: { columns: %i[name description enabled ipv4 ipv6] },
+      list: { columns: %i[name team_servers enabled ipv4 ipv6 dns_name description wireguard_config] },
+      create: { columns: %i[name description enabled ipv4 ipv6 dns_name] },
       columns: {
+        dns_name: { label: 'DNS name', description: "Short, for VPN names: alex-home is reached as alex-home.#{Rails.application.config.x.vpn.dns_zone} (or alex-home alone) on the devices that use them. Blank: no name" },
         team_servers: { label: 'Teams', description: 'The teams it is in: their routes reach it' },
         wireguard_config: { label: 'Tunnel (behind NAT)' }
       },

@@ -72,12 +72,13 @@ module AppStatus
   # refreshed every minute.
   def services
     clusters = run('systemctl', 'list-units', '--all', '--plain', '--no-legend', 'postgresql@*').lines.filter_map { it.split.first&.delete_suffix('.service') }
-    units = { puma: "puma-#{Rails.env}", replicator: "vs-replicate-#{Rails.env}", redis: 'redis-server', nginx: 'nginx' }
+    units = { puma: "puma-#{Rails.env}", replicator: "vs-replicate-#{Rails.env}", redis: 'redis-server', nginx: 'nginx', dns: "vpn-dns-#{Rails.env}" }
     states = unit_states([ *units.values, *clusters ])
     rows = [ puma_row(states[units[:puma]]), skiplock_row,
              unit_row('Replicator', "vue_scaffold #{Gem.loaded_specs['vue_scaffold']&.version}", states[units[:replicator]]),
              unit_row('Redis', run('/usr/bin/redis-server', '-v').split[2].to_s.split('=').last, states[units[:redis]]),
              unit_row('Nginx', run('/usr/sbin/nginx', '-v').split('/').last.to_s.strip, states[units[:nginx]]),
+             unit_row('DNS (VPN names)', run('/usr/sbin/dnsmasq', '--version').lines.first.to_s[/version (\S+)/, 1], states[units[:dns]]),
              *clusters.map { unit_row('PostgreSQL', postgresql_version, states[it]) } ].compact
     %(<table class="vs-dashboard-values">#{rows.presence&.join || '<tr><td>systemd</td><td>not available here</td></tr>'}</table>)
   end

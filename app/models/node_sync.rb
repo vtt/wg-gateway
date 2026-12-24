@@ -27,9 +27,9 @@
 #     <IF>-FORWARD     accepts what the access list marked (past ufw's own
 #                      FORWARD policy), drops the rest: without the nft table,
 #                      nothing passes
-#     <IF>-INPUT       the node itself: ping, and DNS when its own address
-#                      is in its dns list; nothing else (the replication
-#                      mesh, PostgreSQL) from the tunnels
+#     <IF>-INPUT       the node itself: ping, and DNS (its resolver, below),
+#                      at its own tunnel address; nothing else (the
+#                      replication mesh, PostgreSQL) from the tunnels
 #     <IF>-POSTROUTING the tunnels' traffic leaves from the node's public
 #                      address, the one the servers allow (MASQUERADE)
 #   with one jump into each from FORWARD, INPUT and POSTROUTING, added once.
@@ -43,6 +43,14 @@
 #   ROUTE_HELPER (lib/sbin/vpn-routes, installed root-owned: it takes only
 #   add/del <network> on stdin, never `ip -batch`, whose netns exec runs any
 #   program); nothing run when they're as they should be.
+#
+# - the servers' names for the node's resolver (VPN names: dnsmasq, the
+#   deploy's vpn-dns unit, listening on the interface only), a hosts file
+#   in dns/ that it watches and reads again by itself (nothing run, no
+#   sudo): each enabled server's DNS name in the zone (its dns_name), at its
+#   tunnel addresses on this node when it's behind NAT, else at its own
+#   address (a single host; a network has no name). Every device that asks
+#   gets every name: what it may reach is still the access list's.
 #
 # It applies only when something changed (a digest of what it would write)
 # or the interface is missing (a reboot), and in full every hour anyway (a
@@ -223,6 +231,22 @@ class NodeSync
   # what makes the interface's routes these (ROUTE_HELPER's lines; none: as they are)
   def route_changes(current) = (current - routes).map { "del #{it}" } + (routes - current).map { "add #{it}" }
 
+  # the resolver's names (dns_path): the servers' DNS names, in the zone, at
+  # the addresses this node reaches them at
+  def dns_hosts
+    zone = self.class.settings.dns_zone
+    tunnels = peers.select { it.wireguard_config.server? }.index_by { it.wireguard_config.configurable_id }
+    single = ->(ip) { ip && ip.prefix == (ip.ipv4? ? 32 : 128) }
+    named = {}
+    Server.enabled.where.not(dns_name: nil).order(:dns_name).each do |server|
+      peer = tunnels[server.id]
+      addresses = (peer ? [ peer.ipv4, peer.ipv6 ] : [ server.ipv4, server.ipv6 ]).select(&single)
+      named[server.dns_name] = addresses.map(&:to_s) if addresses.any?
+    end
+    lines = named.sort.flat_map { |name, addresses| addresses.map { "#{it} #{name}.#{zone}" } }
+    "# the servers' names on #{node.name} (NodeSync: VPN names)\n#{lines.map { "#{it}\n" }.join}"
+  end
+
   # the interface's config, in wg(8)'s format (for wg syncconf)
   def wg_conf
     lines = [ '[Interface]', "PrivateKey = #{node.wireguard_config.private_key}", "ListenPort = #{node.listen_port}" ]
@@ -244,9 +268,7 @@ class NodeSync
     established = '-m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT'
     lines = [ '*filter', ":#{input_chain} - [0:0]", ":#{forward_chain} - [0:0]",
               "-A #{input_chain} #{established}", "-A #{input_chain} -d #{own} #{icmp} -j ACCEPT" ]
-    if node.dns.any? { it.to_s == own.split('/').first }
-      lines.push("-A #{input_chain} -d #{own} -p udp --dport 53 -j ACCEPT", "-A #{input_chain} -d #{own} -p tcp --dport 53 -j ACCEPT")
-    end
+    lines.push("-A #{input_chain} -d #{own} -p udp --dport 53 -j ACCEPT", "-A #{input_chain} -d #{own} -p tcp --dport 53 -j ACCEPT") # (its resolver: VPN names)
     # the node itself and forwarding: what the access list (nft_rules) marked, nothing else
     mark = format('0x%08x', FORWARD_MARK)
     lines.push("-A #{input_chain} -m mark --mark #{mark}/#{mark} -j ACCEPT", "-A #{input_chain} -j DROP", "-A #{forward_chain} -m mark --mark #{mark}/#{mark} -j ACCEPT")
@@ -339,6 +361,8 @@ class NodeSync
   def wg_path = dir.join("#{interface}.conf")
   def rules_path(family) = dir.join("rules.v#{family}")
   def nft_path = dir.join("#{interface}.nft")
+  # the resolver reads every file in dns/ (the deploy's vpn-dns unit: --hostsdir)
+  def dns_path = dir.join('dns', 'hosts')
 
   private
 
@@ -427,6 +451,19 @@ class NodeSync
     write(wg_path, wg_conf)
     write(nft_path, nft_rules)
     families.each { write(rules_path(it), rules(it)) }
+    write_dns
+  end
+
+  # only when it changed (the resolver reads it again at each change), whole:
+  # written beside it under a name the resolver skips (a dot), then renamed
+  def write_dns
+    FileUtils.mkdir_p(dns_path.dirname, mode: 0o700)
+    content = dns_hosts
+    return if (File.read(dns_path) rescue nil) == content
+
+    temporary = dns_path.dirname.join(".#{dns_path.basename}.tmp")
+    write(temporary, content)
+    File.rename(temporary, dns_path)
   end
 
   def write(path, content)
@@ -435,7 +472,7 @@ class NodeSync
   end
 
   def digest
-    @digest ||= Digest::SHA256.hexdigest([ wg_conf, nft_rules, *families.map { rules(it) }, interface_commands.inspect, routes.inspect ].join("\0"))
+    @digest ||= Digest::SHA256.hexdigest([ wg_conf, nft_rules, *families.map { rules(it) }, interface_commands.inspect, routes.inspect, dns_hosts ].join("\0"))
   end
 
   def apply_due?(now)

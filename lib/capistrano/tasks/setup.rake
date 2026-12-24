@@ -107,7 +107,7 @@ namespace :setup do
   end
 
   # what the app reads to find its node, interface and files (config/initializers/vpn.rb)
-  def vpn_env(server) = { 'VPN_NODE' => vpn_instance(server), 'VPN_INTERFACE' => fetch(:vpn_interface), 'VPN_DIR' => fetch(:vpn_dir) }
+  def vpn_env(server) = { 'VPN_NODE' => vpn_instance(server), 'VPN_INTERFACE' => fetch(:vpn_interface), 'VPN_DIR' => fetch(:vpn_dir), 'VPN_DNS_ZONE' => fetch(:vpn_dns_zone) }
 
   # PostgreSQL's own apt repository (already there in any form: left as it is)
   def pgdg_repository!
@@ -292,9 +292,10 @@ namespace :setup do
   # old name, on_restart, differs)
   PUMA_CONFIG_OLD = ->(config) { [ config.sub('before_restart do', 'on_restart do').strip ] }
 
-  # systemd units: Puma, and the replicator (started only where
+  # systemd units: Puma, the replicator (started only where
   # replication.yml has a section for the stage: vue_scaffold's
-  # replicator.cap); written when they differ (enabled when new)
+  # replicator.cap), and the resolver for the tunnels (VPN names); written
+  # when they differ (enabled when new)
   def units(server)
     deploy_to = fetch(:deploy_to)
     ruby_bin = fetch(:ruby_bin)
@@ -321,7 +322,7 @@ namespace :setup do
         [Install]
         WantedBy=multi-user.target
       UNIT
-      fetch(:vs_replicate_service, "vs-replicate-#{fetch :stage}") => <<~UNIT
+      fetch(:vs_replicate_service, "vs-replicate-#{fetch :stage}") => <<~UNIT,
         [Unit]
         Description=vue_scaffold replicator (VPN app, #{fetch :stage})
         After=network.target postgresql.service wg-quick@wg0.service
@@ -343,8 +344,29 @@ namespace :setup do
         [Install]
         WantedBy=multi-user.target
       UNIT
+      # dnsmasq on the tunnels' interface alone (its addresses as they come:
+      # bind-dynamic), as the app's user: the servers' names from the hosts
+      # files NodeSync writes in its dns/ (read again at each change), every
+      # other name passed to the machine's own DNS (/etc/resolv.conf); the
+      # zone never asked further. No file of its own, nor the node's /etc/hosts
+      vpn_dns_unit => <<~UNIT
+        [Unit]
+        Description=VPN names (dnsmasq, #{fetch :stage}): the servers' names for the tunnels
+        After=network.target
+
+        [Service]
+        Type=simple
+        ExecStart=/usr/sbin/dnsmasq --keep-in-foreground --conf-file=/dev/null --pid-file= --user=#{server.user} --group=#{server.user} --interface=#{fetch :vpn_interface} --except-interface=lo --bind-dynamic --no-hosts --domain-needed --bogus-priv --local=/#{fetch :vpn_dns_zone}/ --hostsdir=#{fetch :vpn_dir}/dns --cache-size=10000
+        RestartSec=2
+        Restart=always
+
+        [Install]
+        WantedBy=multi-user.target
+      UNIT
     }
   end
+
+  def vpn_dns_unit = "vpn-dns-#{fetch :stage}"
 
   desc 'Prepare the system for deployment: packages, sudo rules, systemd units'
   task :prepare do
@@ -409,7 +431,8 @@ namespace :setup do
       sudoers!(server, "#{server.user}-#{fetch :stage}", service_commands(
         'nginx' => %w[reload],
         "puma-#{fetch :stage}" => %w[start stop restart reload],
-        fetch(:vs_replicate_service, "vs-replicate-#{fetch :stage}") => %w[start stop restart]
+        fetch(:vs_replicate_service, "vs-replicate-#{fetch :stage}") => %w[start stop restart],
+        vpn_dns_unit => %w[start stop restart]
       ) + check_commands)
       # Ruby for login shells (consoles); the units name it in full
       root_file!('/etc/profile.d/rubies.sh', "# Ruby for login shells (/opt/rubies/current: cap ruby:install)\nexport PATH=#{fetch :ruby_bin}:$PATH\n")
@@ -422,16 +445,21 @@ namespace :setup do
         sudo %(echo 'deb [signed-by=/etc/apt/keyrings/nodesource.gpg] https://deb.nodesource.com/node_#{node}.x nodistro main' > /etc/apt/sources.list.d/nodesource.list)
         sudo 'apt-get update && DEBIAN_FRONTEND=noninteractive apt-get -y install nodejs'
       end
+      # (the resolver's program: dnsmasq-base, without the distribution's own
+      # dnsmasq service, which would answer on every interface)
+      sudo 'DEBIAN_FRONTEND=noninteractive apt-get -y install dnsmasq-base' unless test('[ -x /usr/sbin/dnsmasq ]')
+      # NodeSync's files: its config and rules hold private keys; dns/ the
+      # resolver reads (as the app's user), there before it starts
+      execute :mkdir, '-p', '-m', '700', fetch(:vpn_dir), "#{fetch :vpn_dir}/dns"
       units(server).each do |name, content|
         path = "/etc/systemd/system/#{name}.service"
         fresh = !test("[ -f #{path} ]")
         next unless root_file!(path, content)
         server.set(:puma_unit_changed, true) if name.start_with?('puma-') # (puma:restart: a full one, its environment new)
         sudo 'systemctl daemon-reload'
-        sudo "systemctl enable #{name}" if fresh && name.start_with?('puma-') # (the replicator: replicator.cap starts it where replication is on)
+        sudo "systemctl enable #{name}" if fresh && (name.start_with?('puma-') || name == vpn_dns_unit) # (the replicator: replicator.cap starts it where replication is on)
+        sudo "service #{name} restart" if name == vpn_dns_unit # (new or changed: running as written)
       end
-      # NodeSync's files: its config and rules hold private keys
-      execute :mkdir, '-p', '-m', '700', fetch(:vpn_dir)
     end
   end
 

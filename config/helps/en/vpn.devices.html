@@ -20,8 +20,16 @@ target: WireguardConfig
 <ul>
 <li><strong>Download all</strong>: a zip named after the device, with one <code>.conf</code> per exit node (see <a href="#help:vpn.connecting">Connecting your devices</a>).</li>
 <li><strong>New keys</strong>: gives the device a new key pair, and its tunnels new preshared keys. Use it when a config may have been seen by someone else, or a device was lost. The copies already imported stop connecting until you download and import again.</li>
-<li><strong>Edit</strong>: rename it or change its keepalive. Its addresses and keys stay the same, so its config still works.</li>
+<li><strong>Edit</strong>: rename it, change its keepalive, or tick <strong>VPN names</strong> (below). Its addresses and keys stay the same, so its config still works after a rename or a new keepalive.</li>
 <li><strong>Delete</strong>: removes the device and its tunnels from every exit node. Delete devices you no longer use: you may have up to 10.</li>
+</ul>
+
+<h3>VPN names</h3>
+<p>Tick <strong>VPN names</strong> on a device to reach servers by name instead of by address: <code>ssh alex-home</code>, or <code>https://alex-home.vpn.internal</code> in a browser. The names are the servers' <strong>DNS names</strong>, which administrators give them (a server without one has no name). A server behind NAT answers at its address on the exit node you're connected to.</p>
+<ul>
+<li>Download the device's config again after ticking or unticking it, and import it in place of the old one.</li>
+<li>While the device is connected, <em>all</em> its name lookups go through the exit node, websites included. If that node is down, nothing resolves until you disconnect or connect through another node. That's why it's off by default: tick it on the devices where names are worth it.</li>
+<li>Every server's name is answered, including ones you can't reach; what you can reach doesn't change.</li>
 </ul>
 
 <h3>The Tunnels list</h3>

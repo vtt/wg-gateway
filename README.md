@@ -63,7 +63,16 @@ permissions, audit trail and replication) and skiplock (background jobs).
   may not overlap another server's networks or address, whatever their teams.
 - **Servers behind NAT:** a server's context menu adds its tunnel, edits the
   networks behind it, and downloads its configs; each node routes those
-  networks into the tunnel. See [A network behind NAT](#a-network-behind-nat).
+  networks into the tunnel. Masquerade, on the tunnel, writes the PostUp
+  lines that NAT the tunnels out to its LAN. See
+  [A network behind NAT](#a-network-behind-nat).
+- **VPN names:** each node runs a resolver (dnsmasq, on its tunnel interface
+  only) answering each server's DNS name (a short field of its own, beside
+  the descriptive name) in a zone (`set :vpn_dns_zone`, `vpn.internal` by
+  default), at the address that node reaches it at; other
+  names are passed to the node's own DNS. A device uses it only when its
+  owner ticks VPN names on it: its DNS then all goes through the node while
+  connected.
 - **Help pages** (`config/helps`): connecting devices on each platform, reaching
   a home server, and administering teams, servers, access routes and exit
   nodes; loaded at boot, shown in the app's Help.

@@ -53,6 +53,7 @@ class WireguardConfig < ApplicationRecord
   validate :keys
   validate :allowed_ips_for_servers_only
   validates :masquerade, absence: { message: 'is for servers only' }, unless: :server?
+  validates :vpn_dns, absence: { message: 'is for devices only' }, unless: :device?
   validate :device_limit, on: :create, if: :device?
 
   after_create :provision_peers, unless: :node?
@@ -64,12 +65,13 @@ class WireguardConfig < ApplicationRecord
       label: 'Devices',
       menu: { name: 'devices', label: 'Devices', icon: 'fa-laptop', order: 200 }, # (Home 10, VPN 100, Devices 200, Security, Maintenance: db/seeds.rb)
       list: { columns: %i[name configurable enabled expires_at wireguard_peers] },
-      show: { columns: %i[name configurable enabled expires_at public_key persistent_keepalive allowed_ips masquerade wireguard_peers] },
-      create: { columns: %i[name enabled expires_at persistent_keepalive allowed_ips masquerade] },
+      show: { columns: %i[name configurable enabled expires_at vpn_dns public_key persistent_keepalive allowed_ips masquerade wireguard_peers] },
+      create: { columns: %i[name enabled expires_at vpn_dns persistent_keepalive allowed_ips masquerade] },
       columns: {
         configurable: { label: 'Owner' },
         wireguard_peers: { label: 'Tunnels' },
         public_key: { label: 'Public key' },
+        vpn_dns: { label: 'VPN names', description: "Servers by name (alex-home.#{Rails.application.config.x.vpn.dns_zone}): its DNS then goes through the exit node while connected. Download again after changing it" },
         masquerade: { description: 'Its download NATs the tunnels out to its LAN (wg-quick PostUp, Linux): the LAN sees this server, no routes back needed' }
       },
       secrets: %i[private_key],
@@ -147,12 +149,13 @@ class WireguardConfig < ApplicationRecord
     permission.to_s == 'read' || !ADMIN_COLUMNS.include?(column.to_s)
   end
 
-  # allowed_ips (and masquerade) are a server's networks behind it: on its config's form alone
+  # allowed_ips (and masquerade) are a server's networks behind it: on its
+  # config's form alone; VPN names a device's
   # (made in the server's nested list, or a server's edited); a device's
   # routes come from its owner's access route
   def self.vs_form_columns(_action, columns, record:, nesting:)
     server = record ? record.server? : nesting.is_a?(Hash) && nesting['parent'] == 'Server'
-    server ? columns : columns - %w[allowed_ips masquerade]
+    server ? columns - %w[vpn_dns] : columns - %w[allowed_ips masquerade]
   end
 
   # (a private model answers for its records too: the same rule)

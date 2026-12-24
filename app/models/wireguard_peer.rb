@@ -156,12 +156,21 @@ class WireguardPeer < ApplicationRecord
   def conf_settings
     config = wireguard_config
     interface = [ "PrivateKey = #{config.private_key}", "Address = #{[ ipv4, ipv6 ].compact.map { self.class.cidr(it) }.join(', ')}" ]
-    interface << "DNS = #{node.dns.join(', ')}" if config.device? && node.dns.present?
+    interface << "DNS = #{dns.join(', ')}" if config.device? && dns.present?
     interface << "MTU = #{node.mtu}" if node.mtu
     interface.concat(masquerade_hooks) if config.masquerade && config.server?
     peer = [ "PublicKey = #{node.public_key}", "PresharedKey = #{preshared_key}", "Endpoint = #{node.endpoint_with_port}" ]
     peer << "PersistentKeepalive = #{config.persistent_keepalive}" if config.persistent_keepalive
     [ interface, peer ]
+  end
+
+  # a device's DNS: the exit node's own resolver at its tunnel addresses, and
+  # the zone to search (ssh alex-home), when it looks names up through the
+  # VPN (vpn_dns); else the node's DNS servers
+  def dns
+    return node.dns unless wireguard_config.vpn_dns
+
+    [ (node.address_ipv4 if ipv4), (node.address_ipv6 if ipv6) ].compact.map(&:to_s) + [ Rails.application.config.x.vpn.dns_zone ]
   end
 
   # a server's masquerade (wg-quick, Linux): what comes in from this node's

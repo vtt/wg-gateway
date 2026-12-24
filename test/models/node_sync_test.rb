@@ -107,9 +107,52 @@ class NodeSyncTest < ActiveSupport::TestCase
     # iptables: what the access list marked, nothing else
     v4 = sync.rules(4)
     assert_equal [ '-A WG-VPN-FORWARD -m mark --mark 0x56500000/0x56500000 -j ACCEPT', '-A WG-VPN-FORWARD -j DROP' ], v4.lines.map(&:chomp).grep(/-A WG-VPN-FORWARD/)
-    assert_includes v4, '-A WG-VPN-INPUT -d 10.10.0.1/32 -p udp --dport 53 -j ACCEPT' # (its own address is a DNS server)
+    assert_includes v4, '-A WG-VPN-INPUT -d 10.10.0.1/32 -p udp --dport 53 -j ACCEPT' # (its resolver: VPN names)
     assert_includes v4, '-A WG-VPN-POSTROUTING -s 10.10.0.0/24 ! -o wg-vpn -j MASQUERADE'
-    refute_includes sync.rules(6), '--dport 53', 'its IPv6 address isn\'t in its dns list'
+    assert_includes sync.rules(6), '-A WG-VPN-INPUT -d fd10:10::1/128 -p tcp --dport 53 -j ACCEPT'
+  end
+
+  test 'VPN names: each enabled server with a DNS name, behind NAT at its tunnel addresses here; written only when changed' do
+    Server.create!(name: 'Alex\'s network attached storage', ipv4: '203.0.113.20', dns_name: 'alex-nas')
+    Server.create!(name: 'office', ipv4: '10.0.2.0/24', dns_name: 'office') # (a network: no address to name)
+    Server.create!(name: 'off', ipv4: '203.0.113.30', enabled: false, dns_name: 'off')
+    @nas.update!(dns_name: 'nas.home')
+    @web.update!(dns_name: 'web')                                               # (secret has none: not named)
+    nas = peer(@nas.wireguard_config)
+    assert_equal [ "# the servers' names on hub1 (NodeSync: VPN names)",
+                   '203.0.113.20 alex-nas.vpn.internal',
+                   "#{nas.ipv4} nas.home.vpn.internal", "#{nas.ipv6} nas.home.vpn.internal",
+                   '203.0.113.5 web.vpn.internal', '2001:db8::5 web.vpn.internal' ], sync.dns_hosts.lines.map(&:chomp)
+
+    sync.apply!
+    path = @dir.join('dns', 'hosts')
+    assert_equal sync.dns_hosts, File.read(path)
+    assert_equal [ 'hosts' ], Dir.children(@dir.join('dns')), 'nothing left beside it for the resolver to read'
+    File.utime(Time.at(0), Time.at(0), path)
+    sync.apply!
+    assert_equal Time.at(0), File.mtime(path), 'unchanged: not written (the resolver reads it at each write)'
+    @web.update!(dns_name: 'www')
+    sync.apply!
+    assert_includes File.read(path), '203.0.113.5 www.vpn.internal'
+  end
+
+  test 'a server\'s DNS name: DNS labels, lowercased, blank for none, one server each' do
+    assert_equal 'alex-home', Server.create!(name: 'Alex\'s home server', dns_name: ' Alex-Home ').dns_name
+    assert_nil Server.create!(name: 'unnamed', dns_name: '  ').dns_name
+    [ '-alex', 'alex-', 'alex_home', 'alex home', 'a..b', "#{'a' * 64}" ].each do |bad|
+      assert_not Server.new(name: "bad #{bad}", dns_name: bad).valid?, bad.inspect
+    end
+    assert Server.new(name: 'two parts', dns_name: 'nas.home').valid?
+    assert_not Server.new(name: 'again', dns_name: 'alex-home').valid?, 'taken'
+    assert_raises(ActiveRecord::StatementInvalid) { Server.transaction(requires_new: true) { Server.where(name: 'unnamed').update_all(dns_name: 'Bad_Name') } } # (the database's rule too)
+  end
+
+  test 'VPN names on a device: its DNS the node\'s own addresses and the zone; others keep the node\'s DNS' do
+    assert_includes peer(@laptop).to_conf, 'DNS = 10.10.0.1'
+    refute_includes peer(@laptop).to_conf, 'vpn.internal'
+    @laptop.update!(vpn_dns: true)
+    assert_includes peer(@laptop.reload).to_conf, 'DNS = 10.10.0.1, fd10:10::1, vpn.internal'
+    assert_not @nas.wireguard_config.update(vpn_dns: true), 'a device\'s only'
   end
 
   test 'the node itself: a team reaches it only at a server\'s own address, never through a network' do

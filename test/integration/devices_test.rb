@@ -39,8 +39,8 @@ class DevicesTest < ScaffoldTestCase
 
   test 'the New and Edit forms show a user their columns, an admin every one' do
     sign_in(@alice, PASSWORD)
-    assert_equal %w[name persistent_keepalive], form_columns(scaffold(:get, "#{DEVICES}/new"))
-    assert_equal %w[name persistent_keepalive], form_columns(scaffold(:get, "#{DEVICES}/#{@laptop.id}/edit"))
+    assert_equal %w[name vpn_dns persistent_keepalive], form_columns(scaffold(:get, "#{DEVICES}/new"))
+    assert_equal %w[name vpn_dns persistent_keepalive], form_columns(scaffold(:get, "#{DEVICES}/#{@laptop.id}/edit"))
 
     sign_in(@admin, PASSWORD)
     assert_includes form_columns(scaffold(:get, "#{DEVICES}/new")), 'enabled'
@@ -245,6 +245,19 @@ class DevicesTest < ScaffoldTestCase
 
     sign_in(@alice, PASSWORD)
     assert_includes [ 403, 404 ], scaffold(:get, Server.vs_member_path('edit_tunnel', id: home.id)).status
+  end
+
+  test 'VPN names: the owner ticks it on a device, which then asks the node for names (download again); not on a server\'s tunnel' do
+    sign_in(@alice, PASSWORD)
+    assert_includes form_columns(scaffold(:get, "#{DEVICES}/#{@laptop.id}/edit")), 'vpn_dns'
+    assert_equal 200, scaffold(:put, "#{DEVICES}/#{@laptop.id}", { vpn_dns: true, lock_version: @laptop.lock_version }).status
+    conf = @laptop.reload.wireguard_peers.find_by(node: @hub1).to_conf
+    assert_includes conf, 'DNS = 10.10.0.1, vpn.internal'
+
+    home = Server.create!(name: 'home-server')
+    home.create_wireguard_config!
+    sign_in(@admin, PASSWORD)
+    assert_not_includes scaffold(:get, Server.vs_member_path('edit_tunnel', id: home.id)).body['_panel_']['components'].map { it['column'] }, 'vpn_dns'
   end
 
   test 'a server\'s tunnel masquerading: PostUp/PostDown for each node\'s subnet, out of any interface but the tunnel; servers only, admins only' do
