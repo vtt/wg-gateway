@@ -158,9 +158,27 @@ class WireguardPeer < ApplicationRecord
     interface = [ "PrivateKey = #{config.private_key}", "Address = #{[ ipv4, ipv6 ].compact.map { self.class.cidr(it) }.join(', ')}" ]
     interface << "DNS = #{node.dns.join(', ')}" if config.device? && node.dns.present?
     interface << "MTU = #{node.mtu}" if node.mtu
+    interface.concat(masquerade_hooks) if config.masquerade && config.server?
     peer = [ "PublicKey = #{node.public_key}", "PresharedKey = #{preshared_key}", "Endpoint = #{node.endpoint_with_port}" ]
     peer << "PersistentKeepalive = #{config.persistent_keepalive}" if config.persistent_keepalive
     [ interface, peer ]
+  end
+
+  # a server's masquerade (wg-quick, Linux): what comes in from this node's
+  # tunnel subnet leaves through whichever interface isn't the tunnel (its
+  # LAN's, whatever its name) as the server itself; forwarding on. Scoped to
+  # the subnet, so a tunnel to another node, up beside it, keeps its own rule
+  # when this one goes down. IPv6 too when both sides have it
+  def masquerade_hooks
+    families = [ ([ 'iptables', node.tunnel_ipv4, 'net.ipv4.ip_forward' ] if ipv4 && node.tunnel_ipv4),
+                 ([ 'ip6tables', node.tunnel_ipv6, 'net.ipv6.conf.all.forwarding' ] if ipv6 && node.tunnel_ipv6) ].compact
+    rules = ->(op) do
+      families.flat_map do |tool, subnet, _|
+        [ "#{tool} -#{op} FORWARD -i %i -j ACCEPT", "#{tool} -#{op} FORWARD -o %i -j ACCEPT",
+          "#{tool} -t nat -#{op} POSTROUTING -s #{self.class.cidr(subnet)} ! -o %i -j MASQUERADE" ]
+      end
+    end
+    [ "PostUp = #{(families.map { "sysctl -qw #{it[2]}=1" } + rules.('A')).join('; ')}", "PostDown = #{rules.('D').join('; ')}" ]
   end
 
   # ---- its owner's copy (ConfigReminder) ----

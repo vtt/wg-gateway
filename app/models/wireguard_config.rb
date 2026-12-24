@@ -21,7 +21,7 @@ class WireguardConfig < ApplicationRecord
   # what an owner may do with their own devices
   OWNER_PERMISSIONS = %w[read create update delete regenerate].freeze
   # columns only site admins write
-  ADMIN_COLUMNS = %w[enabled expires_at allowed_ips].freeze
+  ADMIN_COLUMNS = %w[enabled expires_at allowed_ips masquerade].freeze
 
   belongs_to :configurable, polymorphic: true
   has_many :wireguard_peers, inverse_of: :wireguard_config, dependent: :destroy
@@ -52,6 +52,7 @@ class WireguardConfig < ApplicationRecord
   validates :persistent_keepalive, numericality: { only_integer: true, in: 1..65_535 }, allow_nil: true
   validate :keys
   validate :allowed_ips_for_servers_only
+  validates :masquerade, absence: { message: 'is for servers only' }, unless: :server?
   validate :device_limit, on: :create, if: :device?
 
   after_create :provision_peers, unless: :node?
@@ -63,12 +64,13 @@ class WireguardConfig < ApplicationRecord
       label: 'Devices',
       menu: { name: 'devices', label: 'Devices', icon: 'fa-laptop', order: 200 }, # (Home 10, VPN 100, Devices 200, Security, Maintenance: db/seeds.rb)
       list: { columns: %i[name configurable enabled expires_at wireguard_peers] },
-      show: { columns: %i[name configurable enabled expires_at public_key persistent_keepalive allowed_ips wireguard_peers] },
-      create: { columns: %i[name enabled expires_at persistent_keepalive allowed_ips] },
+      show: { columns: %i[name configurable enabled expires_at public_key persistent_keepalive allowed_ips masquerade wireguard_peers] },
+      create: { columns: %i[name enabled expires_at persistent_keepalive allowed_ips masquerade] },
       columns: {
         configurable: { label: 'Owner' },
         wireguard_peers: { label: 'Tunnels' },
-        public_key: { label: 'Public key' }
+        public_key: { label: 'Public key' },
+        masquerade: { description: 'Its download NATs the tunnels out to its LAN (wg-quick PostUp, Linux): the LAN sees this server, no routes back needed' }
       },
       secrets: %i[private_key],
       actions: {
@@ -145,12 +147,12 @@ class WireguardConfig < ApplicationRecord
     permission.to_s == 'read' || !ADMIN_COLUMNS.include?(column.to_s)
   end
 
-  # allowed_ips are a server's networks behind it: on its config's form alone
+  # allowed_ips (and masquerade) are a server's networks behind it: on its config's form alone
   # (made in the server's nested list, or a server's edited); a device's
   # routes come from its owner's access route
   def self.vs_form_columns(_action, columns, record:, nesting:)
     server = record ? record.server? : nesting.is_a?(Hash) && nesting['parent'] == 'Server'
-    server ? columns : columns - %w[allowed_ips]
+    server ? columns : columns - %w[allowed_ips masquerade]
   end
 
   # (a private model answers for its records too: the same rule)

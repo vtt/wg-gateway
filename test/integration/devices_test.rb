@@ -247,6 +247,32 @@ class DevicesTest < ScaffoldTestCase
     assert_includes [ 403, 404 ], scaffold(:get, Server.vs_member_path('edit_tunnel', id: home.id)).status
   end
 
+  test 'a server\'s tunnel masquerading: PostUp/PostDown for each node\'s subnet, out of any interface but the tunnel; servers only, admins only' do
+    home = Server.create!(name: 'home-server')
+    tunnel = home.create_wireguard_config!(allowed_ips: [ '192.168.201.1/32' ])
+    peer = tunnel.wireguard_peers.find_by(node: @hub1)
+    assert_no_match(/PostUp/, peer.to_conf, 'off by default')
+
+    sign_in(@admin, PASSWORD)
+    form = scaffold(:get, Server.vs_member_path('edit_tunnel', id: home.id))
+    assert_includes form.body['_panel_']['components'].map { it['column'] }, 'masquerade'
+    assert_equal 200, scaffold(:put, WireguardConfig.vs_member_path(id: tunnel.id), { masquerade: true, lock_version: tunnel.lock_version }).status
+    conf = peer.reload.to_conf
+    assert_includes conf, 'PostUp = sysctl -qw net.ipv4.ip_forward=1; iptables -A FORWARD -i %i -j ACCEPT; iptables -A FORWARD -o %i -j ACCEPT; ' \
+                          'iptables -t nat -A POSTROUTING -s 10.10.0.0/24 ! -o %i -j MASQUERADE'
+    assert_includes conf, 'PostDown = iptables -D FORWARD -i %i -j ACCEPT; iptables -D FORWARD -o %i -j ACCEPT; ' \
+                          'iptables -t nat -D POSTROUTING -s 10.10.0.0/24 ! -o %i -j MASQUERADE'
+    assert_includes tunnel.reload.wireguard_peers.find_by(node: @hub2).to_conf, '-s 10.20.0.0/24 ! -o %i', 'each node its own subnet'
+
+    assert_not_includes form_columns(scaffold(:get, "#{DEVICES}/#{@laptop.id}/edit")), 'masquerade', 'not on a device'
+    assert_not @laptop.update(masquerade: true)
+    assert_raises(ActiveRecord::StatementInvalid) { WireguardConfig.transaction(requires_new: true) { WireguardConfig.where(id: @laptop.id).update_all(masquerade: true) } } # (the database's rule too)
+
+    sign_in(@alice, PASSWORD)
+    @laptop.reload
+    assert_equal 200, scaffold(:put, "#{DEVICES}/#{@laptop.id}", { name: 'laptop', lock_version: @laptop.lock_version }).status
+  end
+
   test 'a server\'s tunnel (behind NAT): downloaded by whoever reaches it through its team, and site admins; no one else' do
     home = Server.create!(name: 'home-server', teams: [ Team.create!(name: 'Tin\'s home network') ])
     tunnel = home.create_wireguard_config!(allowed_ips: [ '192.168.201.1/32' ])

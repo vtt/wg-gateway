@@ -144,6 +144,7 @@ class CreateVPNSchema < ActiveRecord::Migration[8.1]
       t.text :private_key, null: false                # secret (encrypted): the download holds it, and a node's interface
       t.cidr :allowed_ips, array: true, null: false, default: [] # a server's networks behind it (its LAN), routed to it on every node
       t.integer :persistent_keepalive                 # seconds (a peer behind NAT: 25)
+      t.boolean :masquerade, null: false, default: false # a server's: its download's PostUp NATs the tunnels out to its LAN
       t.datetime :expires_at                          # a device may be time-limited
       t.integer :lock_version, null: false, default: 0
       t.jsonb :__vs_data__, null: false, default: {}  # who created / updated it (VueScaffold::Auditable)
@@ -156,6 +157,7 @@ class CreateVPNSchema < ActiveRecord::Migration[8.1]
       # only a server routes more than its own addresses: a user's peer must
       # not, or it could send from addresses the iptables rules don't know
       t.check_constraint "configurable_type = 'Server' OR allowed_ips = '{}'", name: 'wireguard_configs_allowed_ips'
+      t.check_constraint "configurable_type = 'Server' OR NOT masquerade", name: 'wireguard_configs_masquerade'
       t.check_constraint 'length(public_key) = 44', name: 'wireguard_configs_public_key_length'
       t.check_constraint 'persistent_keepalive IS NULL OR persistent_keepalive BETWEEN 1 AND 65535',
                          name: 'wireguard_configs_keepalive_range'
