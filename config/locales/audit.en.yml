@@ -7,3 +7,4 @@ en:
       wireguard_config_downloaded: "WireGuard config downloaded"
       wireguard_configs_downloaded: "WireGuard configs downloaded (zip)"
       wireguard_config_qr_shown: "WireGuard config shown as a QR code"
+      wireguard_configs_qr_shown: "WireGuard configs shown as QR codes (all)"

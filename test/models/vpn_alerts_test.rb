@@ -30,7 +30,9 @@ class VPNAlertsTest < ActiveSupport::TestCase
 
     handshake(@hub1, 1.hour)
     handshake(@hub2, 1.hour)
-    @hub2.update_columns(synced_at: @now - 20.minutes) # (hub2 down itself: replication tells)
+    @hub2.update_columns(synced_at: @now - 59.minutes)
+    assert_equal [ [ 'hub1', :down ], [ 'hub2', :down ] ], states, 'synced within the hour (its full apply): judged'
+    @hub2.update_columns(synced_at: @now - 2.hours) # (hub2 down itself: replication tells)
     assert_equal [ [ 'hub1', :down ] ], states
     assert_match(/down on hub1 \(no handshake for 60 min\)/, VPNAlerts.tunnels(@now).values.first)
 

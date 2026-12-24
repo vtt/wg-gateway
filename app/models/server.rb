@@ -58,9 +58,11 @@ class Server < ApplicationRecord
   # server's keepalive renews it every 2 minutes; the nodes record it every
   # NodeSync::STATS_EVERY, so less would flag tunnels that are up)
   TUNNEL_DOWN_AFTER = 15.minutes
-  # a node whose sync is older than this isn't judged (it's down itself, and
-  # replication's alerts say so): its handshakes are stale, not the tunnel
-  NODE_STALE_AFTER = 10.minutes
+  # a node not synced for this long isn't judged (it's down itself, and
+  # replication's alerts say so): its handshakes are stale, not the tunnel.
+  # synced_at is its last apply: on a change, else every
+  # NodeSync::FULL_APPLY_EVERY, so up to an hour old on a node that's up
+  NODE_STALE_AFTER = NodeSync::FULL_APPLY_EVERY + 15.minutes
 
   # its tunnel on each enabled exit node: [ [ its peer there, :up, :down or
   # :never ] ], the nodes not syncing left out; nil when it has no tunnel,

@@ -89,9 +89,7 @@ class WireguardPeer < ApplicationRecord
       VueScaffold::Audit.generate(event: :security, item_type: @model.name, item_id: @record.id, message: 'wireguard_config_qr_shown',
                                   meta: { 'tunnel' => @record.to_label })
       @record.record_download!(routes) # (its owner's copy now: ConfigReminder)
-      note = "In the WireGuard app on the phone: <strong>+</strong> › <strong>Scan from QR code</strong>, and name the tunnel <strong>#{ERB::Util.h(@record.node.name)}</strong>. " \
-             'It holds the device\'s private key: don\'t let others photograph it, and close this when done.'
-      @json['_message_'] = { label:, text: %(<div class="has-text-centered">#{svg}</div><p>#{note}</p>), css_class: 'is-info' }
+      @json['_message_'] = { label:, text: %(<div class="has-text-centered">#{svg}</div><p>#{WireguardPeer.qr_note("the tunnel <strong>#{ERB::Util.h(@record.node.name)}</strong>")}</p>), css_class: 'is-info' }
       respond(@json, :ok)
     end
 
@@ -122,6 +120,12 @@ class WireguardPeer < ApplicationRecord
       %(role="img" aria-label="QR code" shape-rendering="crispEdges"><rect width="100%" height="100%" fill="#fff"/><path fill="#000" d="#{cells.join}"/></svg>)
   rescue RQRCodeCore::QRCodeRunTimeError, ArgumentError
     nil
+  end
+
+  # how to scan it (the dialog's note): named, as each tunnel is named
+  def self.qr_note(naming)
+    "In the WireGuard app on the phone: <strong>+</strong> › <strong>Create from QR code</strong> (iPhone, iPad) or <strong>Scan from QR code</strong> (Android), and name #{naming}. " \
+      'It holds the device\'s private key: don\'t let others photograph it, and close this when done.'
   end
 
   # the download's rule (the menu, and the request: WireguardPeersController)

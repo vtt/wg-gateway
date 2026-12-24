@@ -135,6 +135,30 @@ class DevicesTest < ScaffoldTestCase
     assert WireguardPeer.download_authorized_for?(@admin, server_tunnel)
   end
 
+  test 'QR codes: its owner sees every tunnel\'s QR code in one dialog, each named after its node (audited, downloads); a disabled node\'s left out; nobody else, never a server\'s' do
+    @hub2.update!(enabled: false)
+    Node.create!(name: 'hub3', endpoint: 'hub3.example.org', tunnel_ipv4: '10.30.0.0/24')
+    path = WireguardConfig.vs_member_path('qr_codes', id: @laptop.id)
+    sign_in(@alice, PASSWORD)
+    result = scaffold(:get, path)
+    assert_equal 200, result.status, result.body.inspect
+    text = result.body.dig('_message_', 'text')
+    assert_equal 'QR codes: laptop', result.body.dig('_message_', 'label')
+    assert_equal 2, text.scan('<svg ').size
+    assert_equal %w[hub1 hub3], text.scan(%r{<strong>(hub\d)</strong></p><div class="has-text-centered"><svg }).flatten
+    assert_includes text, 'Create from QR code'
+    @laptop.wireguard_peers.reload.each { |peer| assert_equal peer.node != @hub2, !peer.outdated?, peer.node.name }
+    audit = VueScaffold::Audit.find_by!(event: 'security', message: 'wireguard_configs_qr_shown')
+    assert_equal({ 'wireguard_device' => 'Alice: laptop', 'tunnels' => 'hub1, hub3' }, audit.meta)
+
+    sign_in(@bob, PASSWORD)
+    assert_includes [ 403, 404 ], scaffold(:get, path).status
+    sign_in(@admin, PASSWORD)
+    assert_includes [ 403, 404 ], scaffold(:get, path).status, 'a device\'s private key: its owner only'
+    @web.create_wireguard_config!
+    assert_not WireguardConfig.qr_codes_authorized_for?(@admin, @web.wireguard_config), 'onto the server, not a phone'
+  end
+
   test 'QR code: what a QR code can\'t hold gives nil (Download instead)' do
     assert_match(/\A<svg /, WireguardPeer.qr_svg('x' * 2000))
     assert_nil WireguardPeer.qr_svg('x' * 4000)

@@ -81,7 +81,9 @@ class WireguardConfig < ApplicationRecord
         # (asks download_all_ready first: no access, its message; else the
         # browser downloads it: app/frontend/entrypoints/scaffold.js)
         download_all: { type: :member, client: 'download_when_ready', permission: 'download_all', label: 'Download all', icon: 'fa-file-archive' },
-        download_all_ready: { type: :member, menu: false, permission: 'download_all' }
+        download_all_ready: { type: :member, menu: false, permission: 'download_all' },
+        # (every tunnel's QR code in one dialog, for a phone to scan one by one)
+        qr_codes: { type: :member, label: 'QR codes', icon: 'fa-qrcode' }
       }
     }
   end
@@ -123,6 +125,11 @@ class WireguardConfig < ApplicationRecord
     return unscoped if user.admin?
 
     OWNER_PERMISSIONS.include?(permission.to_s) ? unscoped.devices.where(configurable_id: user.id) : none
+  end
+
+  # a device's, to whoever downloads it all: its owner (a server's goes onto the server)
+  def self.qr_codes_authorized_for?(user, record = nil, options = {})
+    record ? record.device? && record.authorized_for?(user, 'download_all', options) : authorized_for?(user, 'download_all', options)
   end
 
   # signed-in users get the list, New and the actions (on their own devices)
@@ -198,6 +205,35 @@ class WireguardConfig < ApplicationRecord
       else
         @json['url'] = @model.vs_member_path('download_all', id: @record.id)
       end
+      respond(@json, :ok)
+    end
+
+    # each tunnel it may download as a QR code, named after its exit node,
+    # in one dialog (WireguardPeer#action_qr_code's, for all): audited and
+    # recorded as downloads
+    def action_qr_codes
+      return unauthorized unless @model.qr_codes_authorized_for?(@user, @record)
+
+      label = "QR codes: #{@record.name}"
+      if @record.no_access?
+        @json['_message_'] = { label:, text: ERB::Util.html_escape(NO_ACCESS), css_class: 'is-warning' }
+        return respond(@json, :ok)
+      end
+      peers = @record.downloadable_peers(@user)
+      by_node = WireguardPeer.device_routes(@record.configurable, peers.map(&:node))
+      codes = peers.map { |peer| [ peer, by_node[peer.node_id], WireguardPeer.qr_svg(peer.to_conf(by_node[peer.node_id])) ] }
+      if codes.any? { |_, _, svg| svg.nil? }
+        @json['_message_'] = { label:, text: 'Too much for a QR code (many servers): use Download all instead', css_class: 'is-warning' }
+        return respond(@json, :ok)
+      end
+      VueScaffold::Audit.generate(event: :security, item_type: @model.name, item_id: @record.id, message: 'wireguard_configs_qr_shown',
+                                  meta: { 'wireguard_device' => @record.to_label, 'tunnels' => peers.map { it.node.name }.join(', ') })
+      codes.each { |peer, routes, _| peer.record_download!(routes) } # (its owner's copies now: ConfigReminder)
+      sections = codes.map do |peer, _, svg|
+        %(<p class="has-text-centered"><strong>#{ERB::Util.h(peer.node.name)}</strong></p><div class="has-text-centered">#{svg}</div>)
+      end
+      note = WireguardPeer.qr_note('each tunnel after the exit node above its code, then <strong>+</strong> again for the next')
+      @json['_message_'] = { label:, text: %(<p>#{note}</p>#{sections.join('<hr>')}), css_class: 'is-info' }
       respond(@json, :ok)
     end
 
