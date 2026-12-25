@@ -64,6 +64,32 @@ class DevicesTest < ScaffoldTestCase
     assert_equal [ 'never' ], names_and(scaffold(:get, DEVICES), 'last_connected'), 'idle from now'
   end
 
+  test 'Config: not downloaded, then up to date; download again after new servers or new keys, saying which tunnels and why' do
+    sign_in(@alice, PASSWORD)
+    status = -> { scaffold(:get, DEVICES).body.dig('_scaffold_', 'items').first['config_status'] }
+    assert_equal 'not downloaded', status.()['value']
+
+    @laptop.wireguard_peers.each { it.record_download!(it.routes) }
+    assert_equal '', status.()['value'], 'up to date'
+
+    db = Server.create!(name: 'db', ipv4: '203.0.113.6')
+    @web.teams.first.servers << db # (access to another server)
+    cell = status.()
+    assert_equal 'download again', cell['value']
+    assert_includes cell['html'], 'hub1: new servers, hub2: new servers'
+
+    @laptop.wireguard_peers.each { it.record_download!(it.routes) }
+    @laptop.regenerate_keys!
+    assert_includes status.()['html'], 'hub1: settings changed'
+
+    @hub2.update!(enabled: false) # (a disabled node: left out)
+    @laptop.reload.wireguard_peers.find_by!(node: @hub1).then { it.record_download!(it.routes) }
+    assert_equal '', status.()['value']
+
+    sign_in(@bob, PASSWORD) # (no access: nothing to download)
+    assert_equal 'no access', status.()['value']
+  end
+
   test 'a user adds a device by its name: theirs, with a tunnel per node' do
     sign_in(@alice, PASSWORD)
     result = scaffold(:post, DEVICES, { name: 'tablet' })

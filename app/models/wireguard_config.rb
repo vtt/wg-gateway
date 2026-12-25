@@ -73,8 +73,8 @@ class WireguardConfig < ApplicationRecord
     {
       label: 'Devices',
       menu: { name: 'devices', label: 'Devices', icon: 'fa-laptop', order: 200 }, # (Home 10, VPN 100, Devices 200, Security, Maintenance: db/seeds.rb)
-      list: { columns: %i[name configurable enabled expires_at last_connected wireguard_peers] },
-      show: { columns: %i[name configurable enabled expires_at last_connected vpn_dns public_key persistent_keepalive allowed_ips masquerade wireguard_peers] },
+      list: { columns: %i[name configurable enabled expires_at last_connected config_status wireguard_peers] },
+      show: { columns: %i[name configurable enabled expires_at last_connected config_status vpn_dns public_key persistent_keepalive allowed_ips masquerade wireguard_peers] },
       create: { columns: %i[name enabled expires_at vpn_dns persistent_keepalive allowed_ips masquerade] },
       columns: {
         # (searched and sorted by its name: a user's, a server's)
@@ -82,6 +82,7 @@ class WireguardConfig < ApplicationRecord
         # (search only: the searcher's own devices, vs_search_mine; Home's My devices)
         mine: { label: 'Mine', search_ui: :select, options: { select: [ %w[Yes yes] ] } },
         wireguard_peers: { label: 'Tunnels' },
+        config_status: { label: 'Config', description: 'Download again: the copy on the device lacks something (new servers, changed settings), as My tunnels on Home says' },
         last_connected: { label: 'Last connected', sort_sql: LAST_CONNECTED_SQL,
                           description: 'Its latest handshake on any exit node; stale when idle that long (DeviceHousekeeping), disabled later' },
         public_key: { label: 'Public key' },
@@ -274,8 +275,35 @@ class WireguardConfig < ApplicationRecord
   # enabled again (kept_at) if later (DeviceHousekeeping)
   def idle_since(last_handshake = wireguard_peers.maximum(:last_handshake_at)) = [ last_handshake, kept_at, created_at ].compact.max
 
-  # the Devices list's Last connected: when, flagged stale, or disabled for it
+  # what the copies on the device lack, tunnel by tunnel (its tunnels on the
+  # enabled nodes): { node name => :never, :settings or the routes missing },
+  # those up to date left out (My tunnels' download again)
+  def config_gaps(routes = nil)
+    peers = wireguard_peers.includes(:node).select { it.node.enabled }
+    routes ||= WireguardPeer.device_routes(configurable, peers.map(&:node))
+    peers.sort_by { it.node.name }.filter_map { |peer| (gap = peer.missing(routes[peer.node_id])) && [ peer.node.name, gap ] }.to_h
+  end
+
   module ScaffoldColumns
+    # the Devices list's Config: download again (which tunnels, why), not
+    # downloaded yet, or nothing when its copies are up to date; each owner's
+    # servers loaded once for the page
+    def wireguard_config_config_status_column(record, _config)
+      return { value: '', sort_value: 0 } unless record.device?
+      return { value: 'no access', sort_value: 1, html: '<span class="has-text-grey">no access</span>' } if record.no_access?
+
+      @config_routes ||= {}
+      peers = record.wireguard_peers.includes(:node).select { it.node.enabled }
+      routes = @config_routes[[ record.configurable_id, peers.map(&:node_id).sort ]] ||= WireguardPeer.device_routes(record.configurable, peers.map(&:node))
+      gaps = record.config_gaps(routes)
+      return { value: '', sort_value: 0 } if gaps.empty?
+
+      why = gaps.map { |node, gap| "#{node}: #{gap == :never ? 'not downloaded' : (gap == :settings ? 'settings changed' : 'new servers')}" }.join(', ')
+      text, css, rank = gaps.values.all?(:never) ? [ 'not downloaded', 'has-text-grey', 2 ] : [ 'download again', 'has-text-warning-dark', 3 ]
+      { value: text, sort_value: rank, html: %(<span class="#{css}" title="#{ERB::Util.h(why)}">#{text}</span>) }
+    end
+
+    # the Devices list's Last connected: when, flagged stale, or disabled for it
     def wireguard_config_last_connected_column(record, _config)
       @last_handshakes ||= WireguardPeer.where(wireguard_config_id: Array(@records).map(&:id) | [ record.id ]).group(:wireguard_config_id).maximum(:last_handshake_at)
       seen = @last_handshakes[record.id]
