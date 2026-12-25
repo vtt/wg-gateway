@@ -7,17 +7,37 @@
 # servers they didn't: those lost are listed too, but losing access alone
 # sends nothing. Added and taken away again before it's sent: nothing.
 #
+# The wait is the vpn_access_notice_minutes setting (Configurations: 60
+# minutes; 0: no emails), made by the first check on the leader node (and
+# db/seeds.rb) for site admins to change.
+#
 # The first check records everyone's access as it is, silently: only later
 # changes are told. A user disabled, or without an email address, isn't
 # emailed (what they reach is recorded all the same).
 class AccessNotice < ApplicationRecord
   belongs_to :user, class_name: 'VueScaffold::User'
 
-  def self.quiet_for = Rails.application.config.x.vpn.access_notice_after
+  SETTING = 'vpn_access_notice_minutes'
+  SETTING_DEFAULT = 60
+
+  def self.quiet_for = [ VueScaffold::Configuration.int(SETTING, SETTING_DEFAULT), 0 ].max.minutes
+
+  # the setting on the Configurations screen (made once; a value set kept)
+  def self.setting!
+    return if VueScaffold::Configuration.unscoped.exists?(name: SETTING)
+
+    VueScaffold.trusted_write do
+      VueScaffold::Configuration.create!(name: SETTING, category: 'integer', value: SETTING_DEFAULT.to_s,
+                                         description: 'Users are emailed the servers they can newly reach once their access has not changed for this many minutes (one email for a burst of changes); 0: no emails')
+    end
+  rescue ActiveRecord::RecordNotUnique, ActiveRecord::RecordInvalid
+    nil # made meanwhile (another process, or replicated from another node)
+  end
 
   def self.digest(ids) = Digest::SHA256.hexdigest(ids.sort.join(','))
 
   def self.run!(now = Time.current)
+    setting!
     return unless quiet_for.positive?
 
     reached = AccessPath.where(status: 'active').distinct.pluck(:user_id, :server_id)

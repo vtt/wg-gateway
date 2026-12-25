@@ -26,6 +26,3 @@ Rails.application.config.x.vpn.stale_after = ENV.fetch('VPN_STALE_DAYS', 90).to_
 Rails.application.config.x.vpn.stale_disable_after = ENV.fetch('VPN_STALE_DISABLE_DAYS', 180).to_i.days
 # the connection history (WireguardSession): kept this many days after they ended
 Rails.application.config.x.vpn.connection_history = ENV.fetch('VPN_CONNECTION_DAYS', 90).to_i.days
-# users emailed what they reach, once their access hasn't changed for this
-# many minutes (AccessNotice; 0: never emailed)
-Rails.application.config.x.vpn.access_notice_after = ENV.fetch('VPN_ACCESS_NOTICE_MINUTES', 60).to_i.minutes

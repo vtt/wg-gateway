@@ -79,6 +79,23 @@ class AccessNoticeTest < ActiveSupport::TestCase
     assert_no_changes(-> { AccessNotice.maximum(:updated_at) }) { AccessNoticeJob.perform_now(now: @now + 1.day) }
   end
 
+  test 'the wait is a setting on the Configurations screen: made by the first check, then read; 0 sends nothing' do
+    run_at(@now)
+    setting = VueScaffold::Configuration.find_by!(name: AccessNotice::SETTING)
+    assert_equal [ 'integer', '60' ], [ setting.category, setting.value ]
+    VueScaffold.trusted_write { setting.update!(value: '15') }
+    AccessRoute.create!(team: @data, group: @group)
+    run_at(@now + 10.minutes)
+    assert_no_emails { run_at(@now + 20.minutes) }
+    assert_emails(1) { run_at(@now + 26.minutes) }
+    assert_equal '15', VueScaffold::Configuration.find_by!(name: AccessNotice::SETTING).value, 'a value set is kept'
+
+    VueScaffold.trusted_write { setting.reload.update!(value: '0') }
+    AccessRoute.find_by!(team: @data).destroy!
+    AccessRoute.create!(team: @data, group: @group, starts_at: @now + 1.hour)
+    assert_no_emails { run_at(@now + 2.hours); run_at(@now + 5.hours) }
+  end
+
   private
 
   def run_at(time) = perform_enqueued_jobs { travel_to(time) { AccessNotice.run!(time) } }

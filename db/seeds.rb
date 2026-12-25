@@ -27,3 +27,5 @@ end
 end
 VueScaffold::Menu.where(name: 'tunnels', link: 'WireguardPeer').destroy_all # (now devices.tunnels)
 
+# The app's own settings (Configurations): the access email's wait.
+AccessNotice.setting!
