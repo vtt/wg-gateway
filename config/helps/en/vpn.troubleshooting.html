@@ -11,8 +11,8 @@ access: signed_in
 <li>Check that your internet connection works without the VPN.</li>
 <li>Some networks (hotels, guest Wi-Fi, some workplaces) block WireGuard's UDP port. Try another network, such as your phone's mobile data.</li>
 <li>Try another exit node: the one you use may be down.</li>
-<li>On Home, check <strong>My tunnels</strong>: <strong>download again</strong> means your copy is out of date. If you used <strong>New keys</strong>, the old copy no longer connects.</li>
-<li>A device that is disabled or expired can't connect (see <a href="#help:vpn.devices">Devices and tunnels</a>). Ask an administrator.</li>
+<li>On Home, check <strong>My tunnels</strong> (or the <strong>Config</strong> column on <strong>Devices</strong>): <strong>download again</strong> means your copy is out of date. If you used <strong>New keys</strong>, the old copy no longer connects.</li>
+<li>A device that is disabled or expired can't connect (see <a href="#help:vpn.devices">Devices and tunnels</a>). <strong>Last connected</strong> on <strong>Devices</strong> says <strong>(disabled: stale)</strong> when the app disabled it for not connecting in 180 days: <strong>Edit</strong> it and tick <strong>Enabled</strong>. An expired one needs an administrator to extend it.</li>
 <li>Make sure the same config isn't imported on two devices at once.</li>
 </ul>
 
@@ -20,9 +20,10 @@ access: signed_in
 <ul>
 <li>On Home, check that <strong>My access</strong> lists the server. If it doesn't, you don't have access to it: ask an administrator for the group that reaches its team.</li>
 <li>If it's listed but the tunnel says <strong>download again</strong>, your copy doesn't route it yet: download and import again.</li>
-<li>Use the address <strong>My access</strong> shows. A name may resolve to another address from where you are. A short name (<code>alex-home</code>) works only on a device with <a href="#help:vpn.names">VPN names</a> ticked.</li>
+<li>Use the address <strong>My access</strong> shows. A name may resolve to another address from where you are. A name (<code>alex-home.vpn</code>) works only on a device with <a href="#help:vpn.names">VPN names</a> ticked; on Windows, type it in full.</li>
 <li>A local network that uses the same addresses as the server (a home router on <code>10.0.0.x</code>, say) can hide it. Try from another network, and tell an administrator.</li>
 <li>The server itself must accept connections from the exit nodes: its own firewall may need to allow them.</li>
+<li>A server behind NAT (a home or office machine) must have its own tunnels up. On <strong>VPN › Servers</strong>, its <strong>Tunnel up</strong> says so, and <strong>Tunnel check</strong> on its menu (for whoever may download its tunnel) goes through what's missing, step by step (see <a href="#help:vpn.nat">A network behind NAT</a>).</li>
 </ul>
 
 <h3>Names stop working while connected</h3>

@@ -20,9 +20,9 @@ access: signed_in
 <li><strong>Exit nodes</strong>: each node, its endpoint, when it last synced, the peers <strong>Connected</strong> to it now (a handshake in the last three minutes: users' devices and servers behind NAT), the users' <strong>Devices</strong> among them, and any sync error. It refreshes every 30 seconds.</li>
 <li><strong>Version</strong>: the code running (branch, commit, when it was released), Rails and Ruby, and the server's processes and memory.</li>
 <li><strong>Services</strong>: this server's web server (Puma), background jobs (Skiplock), replicator, Redis, nginx, the name service for <a href="#help:vpn.names">VPN names</a> (<strong>DNS</strong>) and PostgreSQL: a ✓ when running, a ✗ and its state when not, and each one's version.</li>
-<li><strong>Background jobs</strong>: jobs waiting and the oldest wait, running, failing, dead, and processed today.</li>
 <li><strong>Replication</strong>: this node and its peers, how far behind each is, and open alerts (see <a href="#help:vs.replication">Replication</a>).</li>
+<li><strong>Background jobs</strong>: jobs waiting and the oldest wait, running, failing, dead, and processed today. Among them, the exit node's sync every minute, and the hourly device housekeeping (expiry reminders, stale devices: see <a href="#help:vpn.devices">Devices and tunnels</a>).</li>
 <li><strong>Sign-ins</strong>: sign-ins over the last day, active sessions, locked accounts and disabled users.</li>
 <li><strong>Database</strong>: the database's size and its largest tables.</li>
 </ul>
-<p>The admin widgets are about the exit node you're signed in to. Sign in to another node's site to see its own.</p>
+<p>The widgets on the left come first: <strong>Version</strong>, <strong>Services</strong>, <strong>Replication</strong>, <strong>Background jobs</strong>, <strong>Sign-ins</strong>. The admin widgets are about the exit node you're signed in to. Sign in to another node's site to see its own.</p>

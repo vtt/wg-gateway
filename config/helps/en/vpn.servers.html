@@ -18,6 +18,14 @@ target: Server
 <li><strong>Tunnel up</strong>: behind NAT, its tunnel to each exit node. <strong>up (3/3)</strong>; <strong>down: helsinki (40 minutes ago)</strong> when an exit node has had no handshake from it for 15 minutes (users on that node can't reach it); <strong>never connected</strong> until the server is set up. Rest the pointer on it for each node's last handshake. Not up: <strong>Tunnel check</strong> on its menu says why.</li>
 </ul>
 
+<h3>A server behind NAT: its menu</h3>
+<ul>
+<li><strong>Add tunnel (behind NAT)</strong>, then <strong>Edit tunnel (behind NAT)</strong> for the networks behind it (site admins).</li>
+<li><strong>Download tunnel</strong>: a zip with one <code>.conf</code> per exit node, for the server itself (whoever reaches it through its team, and site admins). Each download is recorded.</li>
+<li><strong>Tunnel check</strong>: its tunnel step by step: the server and its tunnel enabled, its copy downloaded and up to date, each exit node connected, down or never connected (with what to run on the server), and its teams. Each step it fails says what to do.</li>
+</ul>
+<p>Setting one up is in <a href="#help:vpn.nat">A network behind NAT</a>.</p>
+
 <h3>Adding a server</h3>
 <ol>
 <li>Choose <strong>New</strong>. Give its <strong>Name</strong>, and its <strong>IPv4</strong> address, <strong>IPv6</strong> address or both.</li>

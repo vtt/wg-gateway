@@ -40,6 +40,15 @@ hide_empty: true
 <p>Every exit node checks each minute whether anything that affects access has changed: a member added or removed, a route, a team, a server, a device. When something has, it rebuilds its WireGuard peers and its firewall rules within that minute. With several nodes, the change reaches the others through replication first. A node's <strong>Last synced</strong> and <strong>Sync error</strong> show how its last sync went (see <a href="#help:vpn.nodes">Exit nodes</a>).</p>
 <p>Taking access away works at once on the nodes: the firewall stops the traffic, whatever is in the user's config. Giving access needs the user's config to route the new servers, so they must download it again.</p>
 
+<h3>Keeping an eye on it</h3>
+<ul>
+<li><strong>Home</strong>: the exit nodes, each with the peers <strong>Connected</strong> to it now and the users' <strong>Devices</strong> among them; failed jobs, replication and its alerts (see <a href="#help:vpn.home">Home</a>). <strong>My devices</strong> there lists your own devices alone.</li>
+<li><strong>Devices</strong>: everyone's devices, for site admins. <strong>Owner</strong> sorts and searches them by owner, <strong>Mine</strong> in the advanced search keeps your own; <strong>Last connected</strong> shows each one's latest handshake and marks it stale, and <strong>Config</strong> says whose copies need downloading again (see <a href="#help:vpn.devices">Devices and tunnels</a>).</li>
+<li><strong>Housekeeping</strong>: every hour, owners are emailed a week and a day before a device expires, warned at 90 days without a connection, and the device disabled at 180 (in its audit trail; its owner can enable it again). The days are settings of the app (<code>VPN_STALE_DAYS</code>, <code>VPN_STALE_DISABLE_DAYS</code>).</li>
+<li><strong>Servers behind NAT</strong>: <strong>Tunnel up</strong> on the Servers list, an alert when a tunnel that worked goes down, and <strong>Tunnel check</strong> on a server's menu for what a tunnel lacks (see <a href="#help:vpn.nat">A network behind NAT</a>).</li>
+<li><strong>Alerts</strong>: an exit node's WireGuard interface or VPN names resolver down, its sync failing, a server's tunnel down: in <strong>Replication › Alerts</strong>, and emailed to the site admins.</li>
+</ul>
+
 <h3>The pages</h3>
 <ul>
 <li><a href="#help:vpn.teams">Teams</a></li>

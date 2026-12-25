@@ -85,6 +85,6 @@ access: signed_in
 <li>a new exit node was added (it's in a new download only);</li>
 <li>you used <strong>New keys</strong> on the device.</li>
 </ul>
-<p>You'll know: <strong>My tunnels</strong> on Home says <strong>download again</strong> on the tunnel. When the device next connects with an out-of-date copy, you also get an email saying what changed (one email for each change).</p>
+<p>You'll know: <strong>My tunnels</strong> on Home says <strong>download again</strong> on the tunnel, and so does the device's <strong>Config</strong> on <strong>Devices</strong>. When the device next connects with an out-of-date copy, you also get an email saying what changed (one email for each change).</p>
 <p>To replace the copy, first delete the old tunnels in the WireGuard app (disconnect, then remove each one named after an exit node), then import the new download as in step 3. On Linux, copy the new <code>.conf</code> over the old one, then <code>sudo wg-quick down helsinki</code> and <code>sudo wg-quick up helsinki</code> (or restart <code>wg-quick@helsinki</code>).</p>
 <p>Servers taken away from you need no new download: the exit nodes stop that traffic straight away.</p>
