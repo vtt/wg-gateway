@@ -113,7 +113,7 @@ Rails.application.config.to_prepare do
       d.values('Background jobs', id: 'background_jobs', area: :left, order: 25, refresh: 30, admin: true) { AppStatus.background_jobs }
 
       # (the left, below Version)
-      d.replication area: :left, order: 30
+      d.replication area: :left, order: 24 # (above Background jobs)
       d.sign_ins area: :left, order: 40
       # each table's size, the biggest first (the gem's, as postgrid's)
       d.database area: :right, limit: :none # (every table)

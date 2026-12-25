@@ -128,7 +128,9 @@ class Server < ApplicationRecord
         # (its config, for the server itself: whoever reaches the server, through
         # its team; a zip, one .conf per exit node, as a device's Download all)
         download_tunnel: { type: :member, client: 'download_when_ready', label: 'Download tunnel', icon: 'fa-file-archive', hidden: true },
-        download_tunnel_ready: { type: :member, menu: false, hidden: true }
+        download_tunnel_ready: { type: :member, menu: false, hidden: true },
+        # (what its tunnel lacks, step by step: never connected, or down on a node)
+        tunnel_check: { type: :member, label: 'Tunnel check', icon: 'fa-stethoscope', hidden: true }
       }
     }
   end
@@ -156,7 +158,33 @@ class Server < ApplicationRecord
 
   def self.download_tunnel_ready_authorized_for?(...) = download_tunnel_authorized_for?(...)
 
+  # (on a server with a tunnel: whoever downloads it or changes it)
+  def self.tunnel_check_authorized_for?(user, record = nil, options = {})
+    return WireguardConfig.signed_in?(user) if record.nil?
+
+    record.wireguard_config.present? && (download_tunnel_authorized_for?(user, record) || edit_tunnel_authorized_for?(user, record))
+  end
+
   module ScaffoldActions
+    # its tunnel's checklist (Server#tunnel_checklist), each step passed or
+    # what to do about it
+    def action_tunnel_check
+      return unauthorized unless @model.tunnel_check_authorized_for?(@user, @record)
+
+      steps = @record.tunnel_checklist
+      icons = { ok: [ 'fa-check-circle', 'has-text-success' ], fail: [ 'fa-times-circle', 'has-text-danger' ],
+                warn: [ 'fa-exclamation-triangle', 'has-text-warning-dark' ], info: [ 'fa-info-circle', 'has-text-grey' ] }
+      items = steps.map do |state, text, hint|
+        icon, css = icons.fetch(state)
+        %(<li style="margin-bottom: .5em"><span class="icon #{css}"><i class="fas #{icon}"></i></span> #{ERB::Util.h(text)}) +
+          (hint ? %(<br><span class="has-text-grey" style="margin-left: 2em; display: inline-block">#{hint}</span>) : '') + '</li>'
+      end
+      states = steps.map(&:first)
+      css = states.include?(:fail) ? 'is-danger' : (states.include?(:warn) ? 'is-warning' : 'is-success')
+      @json['_message_'] = { label: "Tunnel check: #{@record.name}", text: %(<ul>#{items.join}</ul>), css_class: css }
+      respond(@json, :ok)
+    end
+
     # the browser downloads its tunnel's zip (WireguardConfigsController#download_all)
     def action_download_tunnel_ready
       return unauthorized unless @model.download_tunnel_authorized_for?(@user, @record)
@@ -246,6 +274,79 @@ class Server < ApplicationRecord
       }
       respond(@json, :ok)
     end
+  end
+
+  # Its tunnel step by step, for one never connected or down on a node:
+  # [ [ :ok, :fail, :warn or :info, the step, a hint (HTML) or nil ] ]. The
+  # server, its tunnel, its downloaded copy (each node's, its settings: the
+  # app records each download), then each exit node's handshake, and its
+  # teams (connected, but reached by nobody). nil without a tunnel.
+  def tunnel_checklist(now = Time.current)
+    config = wireguard_config or return nil
+    h = ->(text) { ERB::Util.h(text) }
+    ago = ->(time) { "#{ActionController::Base.helpers.time_ago_in_words(time, from_time: now)} ago" }
+    steps = []
+    steps << (enabled ? [ :ok, 'Server enabled', nil ] : [ :fail, 'Server disabled', 'The exit nodes leave its tunnel out: <strong>Edit</strong> it and tick <strong>Enabled</strong>.' ])
+    steps << if !config.enabled then [ :fail, 'Tunnel disabled', '<strong>Edit tunnel (behind NAT)</strong> and tick <strong>Enabled</strong>.' ]
+             elsif config.expires_at && config.expires_at <= now then [ :fail, "Tunnel expired #{ago.(config.expires_at)}", '<strong>Edit tunnel (behind NAT)</strong>: a later <strong>Expires at</strong>, or none.' ]
+             else [ :ok, 'Tunnel enabled', nil ]
+             end
+
+    nodes = Node.order(:name).to_a
+    peers = config.wireguard_peers.includes(:node).index_by(&:node_id)
+    live = nodes.select(&:enabled).filter_map { peers[it.id] }
+    connected = live.any?(&:last_handshake_at)
+    downloaded = live.select(&:downloaded_at)
+    redownload = 'Choose <strong>Download tunnel</strong> on its menu again, copy the <code>.conf</code> files to <code>/etc/wireguard/</code> on the server and restart its tunnels.'
+    steps << if downloaded.empty?
+               # (downloads before the app recorded them: in the audit trail alone, the copy's settings unknown)
+               audited = VueScaffold::Audit.where(item_type: 'WireguardConfig', item_id: config.id, message: 'wireguard_configs_downloaded')
+                                           .or(VueScaffold::Audit.where(item_type: 'WireguardPeer', item_id: peers.values.map(&:id), message: 'wireguard_config_downloaded'))
+                                           .maximum(:created_at)
+               if audited then [ connected ? :info : :warn, "Downloaded #{ago.(audited)} (whether that copy is up to date wasn't recorded then)", (redownload unless connected) ]
+               elsif connected then [ :info, 'No download of its tunnel recorded (downloaded before downloads were recorded)', nil ]
+               else [ :fail, 'Its tunnel was never downloaded', 'Choose <strong>Download tunnel</strong> on its menu: a zip with one <code>.conf</code> per exit node, for the server.' ]
+               end
+             elsif (stale = downloaded.reject { it.missing.nil? }).any?
+               [ :fail, "Its copy for #{stale.map { it.node.name }.join(', ')} is out of date: keys or settings changed since it was downloaded", redownload ]
+             elsif (lacking = live - downloaded).any? && !connected
+               [ :fail, "No copy downloaded for #{lacking.map { it.node.name }.join(', ')}", redownload ]
+             else
+               [ :ok, "Downloaded #{ago.(downloaded.map(&:downloaded_at).max)}", nil ]
+             end
+
+    nodes.each do |node|
+      peer = peers[node.id]
+      unless node.enabled
+        steps << [ :info, "#{node.name}: exit node disabled, left out", nil ]
+        next
+      end
+      if peer.nil?
+        steps << [ :warn, "#{node.name}: no tunnel there yet", 'Its peers are made when the node is added: wait a minute for the node to sync.' ]
+        next
+      end
+      unless node.synced_at && node.synced_at > now - NODE_STALE_AFTER && node.sync_error.blank?
+        steps << [ :warn, "#{node.name}: exit node not syncing (#{node.sync_error.presence || (node.synced_at ? "last synced #{ago.(node.synced_at)}" : 'never synced')})",
+                   'What it sees is unknown: <strong>Exit nodes</strong> shows why.' ]
+        next
+      end
+      unit = "wg-quick@#{node.name}"
+      seen = peer.last_handshake_at
+      steps << if seen && seen > now - TUNNEL_DOWN_AFTER
+                 [ :ok, "#{node.name}: connected (handshake #{ago.(seen)})", nil ]
+               elsif seen
+                 [ :fail, "#{node.name}: down (last handshake #{ago.(seen)})",
+                   "On the server: <code>sudo systemctl status #{h.(unit)}</code> and <code>sudo wg show #{h.(node.name)}</code>; it must still reach <code>#{h.(node.endpoint)}:#{node.listen_port}</code> over UDP." ]
+               else
+                 [ :fail, "#{node.name}: never connected",
+                   "On the server: <code>sudo systemctl enable --now #{h.(unit)}</code> (its <code>#{h.(peer.conf_filename)}</code> in <code>/etc/wireguard/</code>), then <code>sudo wg show #{h.(node.name)}</code> shows a <em>latest handshake</em>. " \
+                   "It connects out to <code>#{h.(node.endpoint)}:#{node.listen_port}</code> over UDP: a firewall there must let that out." ]
+               end
+    end
+
+    steps << (teams.any? ? [ :ok, "In #{teams.map(&:name).sort.join(', ')}", nil ]
+                         : [ :warn, 'In no team: connected or not, nobody reaches it', 'Choose <strong>Add to team</strong> on its menu.' ])
+    steps
   end
 
   # its addresses as its users reach them (My access): its own, else

@@ -195,7 +195,7 @@ class WireguardConfig < ApplicationRecord
         routes = by_node ? by_node[peer.node_id] : peer.routes
         zip.put_next_entry(peer.conf_filename)
         zip.write(peer.to_conf(routes))
-        peer.record_download!(routes) if device? # (its owner's copy now: ConfigReminder)
+        peer.record_download!(routes) # (its owner's copy now: ConfigReminder; a server's: its Tunnel check)
       end
     end.string
   end

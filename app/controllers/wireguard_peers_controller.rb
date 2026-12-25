@@ -16,7 +16,7 @@ class WireguardPeersController < ApplicationController
     response.headers['Cache-Control'] = 'no-store'
     routes = @record.routes
     conf = @record.to_conf(routes)
-    @record.record_download!(routes) if @record.wireguard_config.device? # (its owner's copy now: ConfigReminder)
+    @record.record_download!(routes) # (its owner's copy now: ConfigReminder; a server's: its Tunnel check)
     send_data conf, filename: @record.conf_filename, type: 'application/octet-stream', disposition: 'attachment'
   end
 end

@@ -85,6 +85,7 @@ sudo ufw allow from 10.101.0.0/16</pre></li>
 
 <h3>If it doesn't answer</h3>
 <ul>
+<li>First, <strong>Tunnel check</strong> on your home server's menu (<strong>VPN › Servers</strong>). It goes through its tunnel step by step: enabled, downloaded and up to date, connected to each exit node (and when it last was), in a team. Each step it fails says what to do.</li>
 <li>On the home server, <code>sudo wg show</code>: every tunnel should have a recent handshake. None: check that it has internet access and that the services are running (<code>systemctl status wg-quick@node1</code>).</li>
 <li>On the home server, <code>ip address show dev lo</code> should list <code>192.168.201.1/32</code>.</li>
 <li>Your laptop's tunnel must be a fresh download: <strong>My tunnels</strong> on Home shouldn't say <strong>download again</strong>.</li>
