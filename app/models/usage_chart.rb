@@ -66,6 +66,8 @@ module UsageChart
   end
 
   def users_chart(days, users, peaks)
+    return empty('Users connected each day', "No user devices connected in the last #{DAYS} days") if users.values.all?(&:zero?)
+
     top = [ nice(users.values.max), 2 ].max # (whole numbers: half of it one too)
     bars = days.each_with_index.map do |day, i|
       count = users[day]
@@ -78,6 +80,8 @@ module UsageChart
   end
 
   def traffic_chart(days, nodes, usage)
+    return empty('Traffic through each exit node, each day', "No traffic recorded in the last #{DAYS} days") if usage.values.all? { it.values.sum.zero? }
+
     top = nice_bytes(usage.values.map { it.values.sum }.max)
     bars = days.each_with_index.map do |day, i|
       x, w = slot(i, days.size)
@@ -103,6 +107,12 @@ module UsageChart
       "<tr>#{cells.map { "<td>#{ERB::Util.h(it)}</td>" }.join}</tr>"
     end
     %(<details style="margin-top:.5em"><summary class="has-text-grey">Table</summary><div class="table-container"><table class="table is-narrow is-fullwidth is-size-7"><thead><tr>#{head}</tr></thead><tbody>#{rows.join}</tbody></table></div></details>)
+  end
+
+  # a chart with nothing to draw: its title and why, not empty axes
+  def empty(title, message)
+    %(<p class="is-size-7 has-text-weight-semibold" style="margin:.25em 0">#{ERB::Util.h(title)}</p>) +
+      %(<p class="is-size-7 has-text-grey" style="margin-bottom:.75em">#{ERB::Util.h(message)}</p>)
   end
 
   def figure(title, body, legend = nil)

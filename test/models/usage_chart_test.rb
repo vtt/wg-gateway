@@ -15,6 +15,14 @@ class UsageChartTest < ActiveSupport::TestCase
     assert_match 'No usage recorded yet', UsageChart.html(@now)
   end
 
+  test 'traffic but no user devices (servers behind NAT alone): the users chart says so, not empty axes' do
+    NodeUsage.create!(node: @a, hour: @now.beginning_of_hour - 2.hours, rx_bytes: 12.kilobytes, servers_peak: 1)
+    html = UsageChart.html(@now)
+    assert_match 'No user devices connected in the last 30 days', html
+    assert_equal 1, html.scan('<svg').size, 'the traffic chart alone'
+    assert_match 'hub_a, Sun 20 Dec: 12 KB', html
+  end
+
   test 'a day\'s users (each once, whatever their devices and connections), its most devices at once, each node\'s traffic' do
     laptop, phone = %w[laptop phone].map { @alice.wireguard_configs.create!(name: it).reload.wireguard_peers.find_by!(node: @a) }
     desktop = @bob.wireguard_configs.create!(name: 'desktop').reload.wireguard_peers.find_by!(node: @b)
