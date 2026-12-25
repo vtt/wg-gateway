@@ -17,7 +17,7 @@ target: WireguardConfig
 <li><strong>Tunnels</strong>: its tunnels, one per exit node. The count opens them (see <a href="#help:vs.nested">Nested screens</a>).</li>
 </ul>
 <p>A device's <strong>Show</strong> adds its <strong>Public key</strong> and <strong>Persistent keepalive</strong>. The keepalive (25 seconds by default) keeps the tunnel open through home routers and mobile networks. Leave it as it is unless you have a reason.</p>
-<p>A site admin sees everyone's devices here. <strong>Mine</strong> in the advanced search shows only your own. <strong>My devices</strong> on <a href="#help:vpn.home">Home</a> opens already searched that way.</p>
+<p>A site admin sees everyone's devices here. <strong>Mine</strong> in the advanced search shows only your own. <strong>My devices</strong> on <a href="#help:vpn.home">Home</a> opens already searched that way. <strong>Download CSV</strong> on the list's menu gives the list as a spreadsheet, as it stands (its search, every page): an inventory of the devices, their owners, expiry and last connection.</p>
 
 <h3>Its menu</h3>
 <ul>
@@ -37,7 +37,7 @@ target: WireguardConfig
 <li><strong>From</strong>: the address it connected from, as the exit node saw it (your network's public address, not the device's own), and its <strong>Place</strong>, roughly, where it's known.</li>
 <li><strong>Sent</strong> and <strong>Received</strong>: its traffic during that connection (while it's connected, as of the last five-minute update).</li>
 </ul>
-<p>To see what was connected at a given moment ("was it on last night?", "who was connected when this happened?"), add <strong>Connected at</strong> to the advanced search and give the date and time. A connection whose device roams (Wi-Fi to mobile data) stays one connection, with the address it started from. Connections are kept for 90 days after they end.</p>
+<p>To see what was connected at a given moment ("was it on last night?", "who was connected when this happened?"), add <strong>Connected at</strong> to the advanced search and give the date and time. A connection whose device roams (Wi-Fi to mobile data) stays one connection, with the address it started from. Connections are kept for 90 days after they end. <strong>Download CSV</strong> on the list's menu gives them as a spreadsheet (as searched: a night, a device), for an incident or a usage report.</p>
 
 <h3>Expiry and unused devices</h3>
 <p>Every hour the app checks the devices, and emails their owners:</p>

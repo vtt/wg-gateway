@@ -4,7 +4,7 @@
 # membership, the group or the route disabled, the route not started or
 # expired, the team or the server disabled; else active.
 #
-# On screen, VPN › Access (read only, for access reviews): who reaches what,
+# On screen, VPN › Access (read only, for access reviews; Download CSV): who reaches what,
 # searched by user, server, team or group, opened on the active ones; a
 # server's, a team's, a group's own from their rows (Reached by). Site admins
 # see every path; anyone else those of the teams and the users they may read
@@ -30,7 +30,7 @@ class AccessPath < ApplicationRecord
     {
       label: 'Access',
       menu: { name: 'vpn.access', parent: 'vpn', label: 'Access', icon: 'fa-clipboard-check', order: 25 },
-      list: { columns: %i[user server team group status starts_at expires_at devices last_connected] },
+      list: { columns: %i[user server team group status starts_at expires_at devices last_connected], csv: true }, # (Download CSV: for access reviews)
       show: { columns: %i[user server team group access_route status starts_at expires_at devices last_connected] },
       columns: {
         user: { label: 'User', search_sql: "(SELECT u.name || ' ' || coalesce(u.email, '') FROM #{VueScaffold::User.quoted_table_name} u WHERE u.id = access_paths.user_id)",

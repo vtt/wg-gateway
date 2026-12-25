@@ -1,4 +1,5 @@
 require 'test_helper'
+require 'csv'
 
 # The Devices screen (WireguardConfig), its Tunnels (WireguardPeer) and their download.
 class DevicesTest < ScaffoldTestCase
@@ -117,6 +118,23 @@ class DevicesTest < ScaffoldTestCase
 
     nested = items.(_nesting_: { parent: 'WireguardPeer', parent_id: laptop.id, association: 'wireguard_sessions' })
     assert_equal 2, nested.size, 'a tunnel\'s own'
+
+    sign_in(@alice, PASSWORD) # Download CSV: their own, as on the screen
+    file = csv("#{connections}/download_csv")
+    assert_equal [ 'Device', 'Exit node', 'Connected', 'Disconnected', 'Duration', 'From', 'Place', 'Sent', 'Received' ], file.first
+    assert_equal [ [ 'Alice: laptop', 'hub1' ] ] * 2, file.drop(1).map { it.first(2) }
+    assert_equal [ '2 hours', '198.51.100.1', '2 KB' ], file.last.values_at(4, 5, 7)
+  end
+
+  test 'Download CSV of Devices: an inventory, the list as it stands (Mine searched: one\'s own)' do
+    sign_in(@admin, PASSWORD)
+    file = csv('/en/wireguard_configs/download_csv', _searching_: { columns: {} }.to_json)
+    assert_equal [ 'Name', 'Owner', 'Enabled', 'Expires at', 'Last connected', 'Config', 'Tunnels', 'Updated by', 'Updated at' ], file.first, 'not the audits\' count'
+    assert_operator file.size - 1, :>=, 2
+    assert_includes file.drop(1).map { it.first(2) }, [ 'laptop', 'Alice' ]
+
+    sign_in(@alice, PASSWORD)
+    assert_equal [ 'laptop' ], csv('/en/wireguard_configs/download_csv').drop(1).map(&:first), 'a user\'s own'
   end
 
   test 'a user adds a device by its name: theirs, with a tunnel per node' do
@@ -472,6 +490,13 @@ class DevicesTest < ScaffoldTestCase
   end
 
   private
+
+  # a list's Download CSV, as rows (its header first)
+  def csv(path, params = {})
+    get path, params: params
+    assert_response :success
+    CSV.parse(response.body.dup.force_encoding('UTF-8').delete_prefix("\uFEFF"))
+  end
 
   # the entry on the Audits screen, as the gem renders it (a site admin's)
   def assert_audits_list_shows(audit, text)

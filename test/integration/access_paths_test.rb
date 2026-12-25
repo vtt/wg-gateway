@@ -1,4 +1,5 @@
 require 'test_helper'
+require 'csv'
 
 # VPN › Access (AccessPath, the access_paths view): who reaches which server,
 # through which group and team, and what stops a path.
@@ -75,6 +76,17 @@ class AccessPathsTest < ScaffoldTestCase
     sign_in(@alice, PASSWORD) # (reaches ops, reads no team)
     result = scaffold(:get, ACCESS)
     assert(result.status != 200 || result.body.dig('_scaffold_', 'items').empty?, 'nothing')
+  end
+
+  test 'Download CSV: the list as it stands (its search, every column), for an access review' do
+    sign_in(@admin, PASSWORD)
+    get "#{ACCESS}/download_csv", params: { _searching_: { columns: { status: { operator: 'eq', value1: 'active' } } }.to_json, _sorting_: { user: 'asc' }.to_json }
+    assert_response :success
+    rows = CSV.parse(response.body.delete_prefix("\uFEFF"))
+    assert_equal [ 'User', 'Server', 'Team', 'Group', 'Status', 'Route starts', 'Route expires', 'Devices', 'Last connected' ], rows.first
+    assert_equal [ %w[Alice db ops], %w[Alice web ops], %w[Bob db ops], %w[Bob web ops] ], rows.drop(1).map { it.first(3) }.sort
+    assert_equal %w[active], rows.drop(1).map { it[4] }.uniq
+    assert_equal 'never', rows[1][8]
   end
 
   private

@@ -73,7 +73,7 @@ class WireguardConfig < ApplicationRecord
     {
       label: 'Devices',
       menu: { name: 'devices', label: 'Devices', icon: 'fa-laptop', order: 200 }, # (Home 10, VPN 100, Devices 200, Security, Maintenance: db/seeds.rb)
-      list: { columns: %i[name configurable enabled expires_at last_connected config_status wireguard_peers] },
+      list: { columns: %i[name configurable enabled expires_at last_connected config_status wireguard_peers], csv: %i[name configurable enabled expires_at last_connected config_status wireguard_peers updated_by updated_at] }, # (Download CSV: an inventory; the audits' count on screen alone)
       show: { columns: %i[name configurable enabled expires_at last_connected config_status vpn_dns public_key persistent_keepalive allowed_ips masquerade wireguard_peers] },
       create: { columns: %i[name enabled expires_at vpn_dns persistent_keepalive allowed_ips masquerade] },
       columns: {

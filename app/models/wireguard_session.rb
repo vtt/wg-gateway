@@ -20,7 +20,7 @@ class WireguardSession < ApplicationRecord
     {
       label: 'Connections',
       menu: { name: 'devices.connections', parent: 'devices', label: 'Connections', icon: 'fa-history', order: 20 }, # (a user: their devices'; site admins: every one)
-      list: { columns: %i[label node started_at ended_at duration endpoint location sent received] },
+      list: { columns: %i[label node started_at ended_at duration endpoint location sent received], csv: true }, # (Download CSV: incidents, usage)
       show: { columns: %i[label node started_at ended_at duration endpoint location sent received] },
       columns: {
         label: { label: 'Device' },
