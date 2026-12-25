@@ -1,0 +1,14 @@
+<p>You can now reach <%= @added.size == 1 ? 'this server' : 'these servers' %> through the VPN:</p>
+<ul>
+<% @added.each do |server| %>
+  <li><strong><%= server.name %></strong><% if server.dns_name %> (<code><%= server.dns_name %>.<%= @zone %></code>)<% end %>: <%= server.reach_addresses.join(', ') %><% if @teams[server].any? %> <span style="color: #666;">(<%= @teams[server].join(', ') %>)</span><% end %></li>
+<% end %>
+</ul>
+<% if @removed.any? %>
+<p>No longer reachable: <%= @removed.join(', ') %>.</p>
+<% end %>
+<% if @devices.empty? %>
+<p>To connect, add a device on the <a href="<%= @url %>">Devices screen</a> and download its config.</p>
+<% else %>
+<p>Download the config for your devices again (<%= @devices.join(', ') %>), or they can't reach <%= @added.size == 1 ? 'it' : 'them' %> yet: the device's <em>Download all</em>, or <em>QR codes</em> for a phone, on the <a href="<%= @url %>">Devices screen</a>.</p>
+<% end %>

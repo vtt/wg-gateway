@@ -1,0 +1,17 @@
+You can now reach <%= @added.size == 1 ? 'this server' : 'these servers' %> through the VPN:
+
+<% @added.each do |server| -%>
+- <%= server.name %><%= " (#{server.dns_name}.#{@zone})" if server.dns_name %>: <%= server.reach_addresses.join(', ') %><%= " [#{@teams[server].join(', ')}]" if @teams[server].any? %>
+<% end -%>
+<% if @removed.any? -%>
+
+No longer reachable: <%= @removed.join(', ') %>.
+<% end -%>
+
+<% if @devices.empty? -%>
+To connect, add a device on the Devices screen and download its config:
+<% else -%>
+Download the config for your devices again (<%= @devices.join(', ') %>), or they can't reach <%= @added.size == 1 ? 'it' : 'them' %> yet: the device's Download all, or QR codes for a phone, on the Devices screen:
+<% end -%>
+
+<%= @url %>

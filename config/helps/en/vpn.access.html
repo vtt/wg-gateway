@@ -1,0 +1,34 @@
+---
+title: Who can reach what
+parent: vpn.admin
+order: 35
+icon: fa-clipboard-check
+target: AccessPath
+---
+<p>The <strong>Access</strong> screen (<strong>VPN › Access</strong>) lists every way a user reaches a server: one row for each user, server and access route. It's read only, worked out from the same rules the exit nodes apply, so it shows what the firewall allows, not what the screens suggest. Use it to check who reaches a server before or after a change, and for access reviews.</p>
+
+<h3>The columns</h3>
+<ul>
+<li><strong>User</strong> and <strong>Server</strong>: who reaches what.</li>
+<li><strong>Team</strong> and <strong>Group</strong>: the way: the group's <a href="#help:vpn.access_routes">access route</a> to a team the server is in. A user who reaches a server two ways has two rows.</li>
+<li><strong>Status</strong>: <strong>Active</strong>, or what stops it: the user, their membership, the group or the route disabled, the route not started or expired, the team or the server disabled.</li>
+<li><strong>Route starts</strong> and <strong>Route expires</strong>: the route's period, where it has one.</li>
+<li><strong>Devices</strong>: the user's enabled devices. None: they reach it on paper but can't connect yet.</li>
+<li><strong>Last connected</strong>: the user's latest handshake on any device. Access granted long ago and never or no longer used shows up here.</li>
+</ul>
+
+<h3>Finding things</h3>
+<p>It opens on the <strong>Active</strong> rows. In the advanced search:</p>
+<ul>
+<li><strong>Server</strong>: everyone who reaches it. <strong>User</strong>: everything they reach.</li>
+<li><strong>Team</strong> or <strong>Group</strong>: what one grant gives.</li>
+<li><strong>Status</strong> "User disabled": people disabled but still in groups, for a clean-up. Clear the search for every row.</li>
+<li><strong>Route expires</strong>: grants ending soon.</li>
+</ul>
+<p>A server's, a team's and a group's <strong>Reached by</strong> count (on their lists) opens their own active rows.</p>
+
+<h3>Who sees it</h3>
+<p>Site admins and <strong>VPN: Administrators</strong> see every row. A team's security group sees its own team's rows, for the users it may see.</p>
+
+<h3>Telling users</h3>
+<p>Users are emailed when they can reach servers they couldn't before, once their access has settled: an hour after the last change, so adding someone to several teams sends one email listing every new server, with its VPN name and addresses and what to do with their devices (add one, or download again). Access added and taken away again within the hour sends nothing, and so does losing access alone (it's listed in the next email, if there is one). A disabled user, or one without an email address, isn't emailed. <code>VPN_ACCESS_NOTICE_MINUTES</code> sets the wait (<code>0</code>: no emails).</p>

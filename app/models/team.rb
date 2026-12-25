@@ -29,6 +29,7 @@ class Team < ApplicationRecord
   has_many :team_servers, inverse_of: :team, dependent: :destroy
   has_many :servers, through: :team_servers
   has_many :access_routes, inverse_of: :team, dependent: :destroy # (the groups reaching it)
+  has_many :access_paths, -> { where(status: 'active') }, inverse_of: :team # (who reaches its servers now, and how: a view)
 
   scope :enabled, -> { where(enabled: true) }
 
@@ -66,11 +67,12 @@ class Team < ApplicationRecord
   def self.vs_config
     {
       menu: { name: 'vpn.teams', parent: 'vpn', label: 'Teams', icon: 'fa-sitemap', order: 5 },
-      list: { columns: %i[name enabled description team_servers access_routes] },
+      list: { columns: %i[name enabled description team_servers access_routes access_paths] },
       create: { columns: %i[name description enabled] },
       columns: {
         team_servers: { label: 'Servers', description: 'Its servers: a route to the team reaches each' },
-        access_routes: { label: 'Access routes' }
+        access_routes: { label: 'Access routes' },
+        access_paths: { label: 'Reached by', description: 'The ways users reach its servers now (VPN › Access): each user and server, through each group; the count opens them' }
       },
       # (its context menu: a grant of the whole team; a group to read it)
       actions: AddsAccessRoutes::ACTION.merge(

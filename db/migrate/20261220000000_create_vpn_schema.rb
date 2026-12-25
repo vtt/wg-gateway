@@ -22,6 +22,9 @@
 #   wireguard_sessions a peer's connections: when it connected to its node and
 #                      disconnected, from where, and its traffic meanwhile
 #                      (NodeSync: each node its own peers'; kept a while)
+#   access_notices     what each user was last told they reach (an email when
+#                      it changes, an hour after the last change)
+#   access_paths       (a view) every way a user reaches a server
 #   access_routes      which users reach which servers: a grant of one team
 #                      (every server in it) to one group (its enabled
 #                      members): a user reaches a server only through a
@@ -273,6 +276,58 @@ class CreateVPNSchema < ActiveRecord::Migration[8.1]
     add_index :access_routes, :expires_at
     add_index :access_routes, :created_at
     add_index :access_routes, :updated_at
+
+    # what a user was last told they reach (AccessNotice): the servers in
+    # their last email (or found when the notices began: none sent for those),
+    # the servers they reached at the last check and when that last changed
+    # (an email waits for an hour without changes: one for a burst of them)
+    create_table :access_notices, id: :uuid, default: -> { uuidv7 } do |t|
+      t.uuid :user_id, null: false
+      t.uuid :notified_server_ids, array: true, null: false, default: []
+      t.string :seen_digest                          # the servers reached at the last check (a digest)
+      t.datetime :changed_at                         # when that last changed (NULL: as notified)
+      t.datetime :notified_at                        # the last email
+      t.timestamps null: false
+    end
+    add_index :access_notices, :user_id, unique: true
+    add_foreign_key :access_notices, "#{platform_schema}.users", column: :user_id, on_delete: :cascade
+    add_index :access_notices, :created_at
+    add_index :access_notices, :updated_at
+
+    # every way a user reaches a server (AccessPath, VPN › Access): through
+    # one group's access route to one team the server is in, with what stops
+    # it if anything does (the rules the exit nodes apply: AccessRoute,
+    # Server.accessible_by). A view: each node's own, over the replicated
+    # tables (replication leaves views alone)
+    reversible do |dir|
+      dir.up { execute ACCESS_PATHS_VIEW.call(platform_schema) }
+      dir.down { execute 'DROP VIEW access_paths' }
+    end
+  end
+
+  ACCESS_PATHS_VIEW = lambda do |schema|
+    <<~SQL
+      CREATE VIEW access_paths AS
+      SELECT md5(r.id::text || m.user_id::text || ts.server_id::text)::uuid AS id,
+             m.user_id, ts.server_id, r.team_id, r.group_id, r.id AS access_route_id,
+             r.starts_at, r.expires_at,
+             CASE WHEN NOT u.enabled THEN 'user disabled'
+                  WHEN NOT m.enabled THEN 'membership disabled'
+                  WHEN NOT g.enabled THEN 'group disabled'
+                  WHEN NOT r.enabled THEN 'route disabled'
+                  WHEN r.starts_at > (now() AT TIME ZONE 'UTC') THEN 'not started'
+                  WHEN r.expires_at <= (now() AT TIME ZONE 'UTC') THEN 'expired'
+                  WHEN NOT t.enabled THEN 'team disabled'
+                  WHEN NOT s.enabled THEN 'server disabled'
+                  ELSE 'active' END AS status
+      FROM access_routes r
+      JOIN #{schema}.groups g ON g.id = r.group_id
+      JOIN #{schema}.memberships m ON m.group_id = r.group_id
+      JOIN #{schema}.users u ON u.id = m.user_id
+      JOIN teams t ON t.id = r.team_id
+      JOIN team_servers ts ON ts.team_id = r.team_id
+      JOIN servers s ON s.id = ts.server_id
+    SQL
   end
 
   private

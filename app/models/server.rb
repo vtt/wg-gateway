@@ -17,6 +17,7 @@ class Server < ApplicationRecord
   has_many :team_servers, inverse_of: :server, dependent: :destroy
   has_many :teams, through: :team_servers
   has_one :wireguard_config, as: :configurable, dependent: :destroy # behind NAT only
+  has_many :access_paths, -> { where(status: 'active') }, inverse_of: :server # (who reaches it now, and how: a view)
 
   scope :enabled, -> { where(enabled: true) }
   # the servers whose own address overlaps network (a CIDR)
@@ -108,12 +109,13 @@ class Server < ApplicationRecord
         { name: 'vpn', label: 'VPN', icon: 'fa-network-wired', order: 100 }, # (site admins, and the groups granted these models)
         { name: 'vpn.servers', parent: 'vpn', label: 'Servers', icon: 'fa-server', order: 10 }
       ],
-      list: { columns: %i[name team_servers enabled ipv4 ipv6 dns_name description wireguard_config tunnel_status] },
+      list: { columns: %i[name team_servers enabled ipv4 ipv6 dns_name description wireguard_config tunnel_status access_paths] },
       create: { columns: %i[name description enabled ipv4 ipv6 dns_name] },
       columns: {
         dns_name: { label: 'DNS name', description: "Short, for VPN names: alex-home is reached as alex-home.#{Rails.application.config.x.vpn.dns_zone} (or alex-home alone) on the devices that use them. Blank: no name" },
         team_servers: { label: 'Teams', description: 'The teams it is in: their routes reach it' },
         wireguard_config: { label: 'Tunnel (behind NAT)' },
+        access_paths: { label: 'Reached by', description: 'The ways users reach it now (VPN › Access): each user, through each group and team; the count opens them' },
         tunnel_status: { label: 'Tunnel up', description: "Behind NAT: its tunnel to each exit node, down when no handshake for #{TUNNEL_DOWN_AFTER.inspect}" }
       },
       # (its context menu: a tunnel for a server behind NAT; the column links
