@@ -45,7 +45,7 @@ class DevicesTest < ScaffoldTestCase
     assert_equal({ columns: { 'mine' => { 'operator' => 'eq', 'value1' => 'yes' } } }, widget[:search])
   end
 
-  test 'Last connected: its latest handshake, stale when idle 90 days, disabled for it; Enable again for its owner, not another user' do
+  test 'Last connected: its latest handshake, stale when idle 90 days, disabled for it; its owner enables it again, idle from then' do
     @laptop.wireguard_peers.find_by!(node: @hub1).update_columns(last_handshake_at: 2.days.ago)
     @phone.update_columns(created_at: 100.days.ago)
     sign_in(@admin, PASSWORD)
@@ -54,22 +54,14 @@ class DevicesTest < ScaffoldTestCase
     assert_equal 'never (stale)', rows['phone']['last_connected']['value']
 
     @phone.update_columns(enabled: false, stale_disabled_at: Time.current)
-    sign_in(@alice, PASSWORD)
-    assert_includes [ 403, 404 ], scaffold(:post, WireguardConfig.vs_member_path('enable_again', id: @phone.id)).status, 'not hers'
     sign_in(@bob, PASSWORD)
-    row = scaffold(:get, DEVICES).body.dig('_scaffold_', 'items').first
-    assert_equal 'never (disabled: stale)', row['last_connected']['value']
-    assert row['_actions_']['enable_again'], 'on its menu'
-    assert_equal 200, scaffold(:post, WireguardConfig.vs_member_path('enable_again', id: @phone.id)).status
+    assert_equal [ 'never (disabled: stale)' ], names_and(scaffold(:get, DEVICES), 'last_connected')
+    assert_equal 200, scaffold(:put, "#{DEVICES}/#{@phone.id}", { name: 'phone', enabled: true, lock_version: @phone.lock_version }).status
     @phone.reload
     assert @phone.enabled
     assert_nil @phone.stale_disabled_at
     assert @phone.kept_at
-    assert_equal 'never', names_and(scaffold(:get, DEVICES), 'last_connected').first, 'idle from now'
-    assert_not scaffold(:get, DEVICES).body.dig('_scaffold_', 'items').first['_actions_']['enable_again'], 'enabled: gone from its menu'
-
-    @phone.update_columns(enabled: false) # (an admin's disabling: not stale)
-    assert_includes [ 403, 404 ], scaffold(:post, WireguardConfig.vs_member_path('enable_again', id: @phone.id)).status, 'an admin disabled it: the admin\'s to undo'
+    assert_equal [ 'never' ], names_and(scaffold(:get, DEVICES), 'last_connected'), 'idle from now'
   end
 
   test 'a user adds a device by its name: theirs, with a tunnel per node' do
@@ -82,8 +74,8 @@ class DevicesTest < ScaffoldTestCase
 
   test 'the New and Edit forms show a user their columns, an admin every one' do
     sign_in(@alice, PASSWORD)
-    assert_equal %w[name vpn_dns persistent_keepalive], form_columns(scaffold(:get, "#{DEVICES}/new"))
-    assert_equal %w[name vpn_dns persistent_keepalive], form_columns(scaffold(:get, "#{DEVICES}/#{@laptop.id}/edit"))
+    assert_equal %w[name enabled vpn_dns persistent_keepalive], form_columns(scaffold(:get, "#{DEVICES}/new"))
+    assert_equal %w[name enabled vpn_dns persistent_keepalive], form_columns(scaffold(:get, "#{DEVICES}/#{@laptop.id}/edit"))
 
     sign_in(@admin, PASSWORD)
     assert_includes form_columns(scaffold(:get, "#{DEVICES}/new")), 'enabled'
@@ -96,10 +88,12 @@ class DevicesTest < ScaffoldTestCase
     assert_includes form_columns(scaffold(:get, "#{DEVICES}/#{server_config.id}/edit")), 'allowed_ips'
   end
 
-  test 'a user can\'t set what admins set, nor touch another\'s device' do
+  test 'a user can\'t set what admins set, nor touch another\'s device; disables and enables their own' do
     sign_in(@alice, PASSWORD)
-    scaffold(:put, "#{DEVICES}/#{@laptop.id}", { name: 'laptop', enabled: false, lock_version: @laptop.lock_version })
-    assert @laptop.reload.enabled?, 'enabled is the admins\''
+    scaffold(:put, "#{DEVICES}/#{@laptop.id}", { name: 'laptop', expires_at: 1.day.from_now.iso8601, lock_version: @laptop.lock_version })
+    assert_nil @laptop.reload.expires_at, 'its expiry is the admins\''
+    assert_equal 200, scaffold(:put, "#{DEVICES}/#{@laptop.id}", { name: 'laptop', enabled: false, lock_version: @laptop.reload.lock_version }).status
+    assert_not @laptop.reload.enabled?, 'enabled is its owner\'s too'
 
     assert_includes [ 403, 404 ], scaffold(:get, "#{DEVICES}/#{@phone.id}").status
     assert_includes [ 403, 404 ], scaffold(:delete, "#{DEVICES}/#{@phone.id}", { lock_version: @phone.lock_version }).status

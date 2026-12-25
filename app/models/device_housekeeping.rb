@@ -10,7 +10,7 @@
 #   Devices list and its owner emailed once (stale_notified_at), with the date
 #   it will be disabled; idle stale_disable_after it's disabled
 #   (stale_disabled_at, audited) and its owner told. The owner may enable it
-#   again (its Enable again), its idle time counted from then.
+#   again (Edit: Enabled), its idle time counted from then.
 #
 # Only enabled devices of enabled users, not expired; emails only to an owner
 # with an address.

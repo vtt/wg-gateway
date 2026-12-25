@@ -10,8 +10,8 @@
 #
 # The Devices screen (scaffold :private, the rules below): a user sees and
 # handles their own devices (adds one by its name, renames it, makes new keys,
-# deletes it); site admins every config. Being enabled, an expiry and the
-# networks behind a server are the admins' to set.
+# disables or enables it, deletes it); site admins every config. An expiry
+# and the networks behind a server are the admins' to set.
 class WireguardConfig < ApplicationRecord
   scaffold :private, :auditing
   include NodeSyncTrigger
@@ -20,8 +20,9 @@ class WireguardConfig < ApplicationRecord
   DEFAULT_KEEPALIVE = 25 # seconds: keeps a peer behind NAT reachable
   # what an owner may do with their own devices
   OWNER_PERMISSIONS = %w[read create update delete regenerate].freeze
-  # columns only site admins write
-  ADMIN_COLUMNS = %w[enabled expires_at allowed_ips masquerade].freeze
+  # columns only site admins write (Enabled is the owner's too: a device they
+  # couldn't enable again, they'd delete and make afresh)
+  ADMIN_COLUMNS = %w[expires_at allowed_ips masquerade].freeze
   # its latest handshake on any node (Devices: Last connected sorted)
   LAST_CONNECTED_SQL = '(SELECT max(p.last_handshake_at) FROM wireguard_peers p WHERE p.wireguard_config_id = wireguard_configs.id)'
   # the owner's name (Devices: Owner searched, sorted)
@@ -62,8 +63,8 @@ class WireguardConfig < ApplicationRecord
   validate :device_limit, on: :create, if: :device?
 
   after_create :provision_peers, unless: :node?
-  # enabled again after being disabled for being stale (its Enable again, or
-  # an admin's edit): its idle time from now, warned afresh (DeviceHousekeeping)
+  # enabled again after being disabled for being stale (its owner's edit, or
+  # an admin's): its idle time from now, warned afresh (DeviceHousekeeping)
   before_save :kept, if: -> { stale_disabled_at && will_save_change_to_enabled?(from: false, to: true) }
   # new keys: new preshared keys with every node too (the system's write)
   after_update :renew_preshared_keys, if: :saved_change_to_private_key?
@@ -97,9 +98,7 @@ class WireguardConfig < ApplicationRecord
         download_all: { type: :member, client: 'download_when_ready', permission: 'download_all', label: 'Download all', icon: 'fa-file-archive' },
         download_all_ready: { type: :member, menu: false, permission: 'download_all' },
         # (every tunnel's QR code in one dialog, for a phone to scan one by one)
-        qr_codes: { type: :member, label: 'QR codes', icon: 'fa-qrcode' },
-        # (disabled for being stale: its owner turns it back on, Enabled being the admins')
-        enable_again: { type: :member, label: 'Enable again', icon: 'fa-toggle-on', hidden: true }
+        qr_codes: { type: :member, label: 'QR codes', icon: 'fa-qrcode' }
       }
     }
   end
@@ -156,13 +155,6 @@ class WireguardConfig < ApplicationRecord
   # a device's, to whoever downloads it all: its owner (a server's goes onto the server)
   def self.qr_codes_authorized_for?(user, record = nil, options = {})
     record ? record.device? && record.authorized_for?(user, 'download_all', options) : authorized_for?(user, 'download_all', options)
-  end
-
-  # a device disabled for being stale, to its owner (and site admins)
-  def self.enable_again_authorized_for?(user, record = nil, options = {})
-    return signed_in?(user) if record.nil?
-
-    record.device? && !record.enabled && record.stale_disabled_at.present? && signed_in?(user) && (acting(user).admin? || record.owned_by?(user))
   end
 
   # signed-in users get the list, New and the actions (on their own devices)
@@ -267,16 +259,6 @@ class WireguardConfig < ApplicationRecord
       end
       note = WireguardPeer.qr_note('each tunnel after the exit node above its code, then <strong>+</strong> again for the next')
       @json['_message_'] = { label:, text: %(<p>#{note}</p>#{sections.join('<hr>')}), css_class: 'is-info' }
-      respond(@json, :ok)
-    end
-
-    def action_enable_again
-      return unauthorized unless @model.enable_again_authorized_for?(@user, @record)
-
-      VueScaffold.trusted_write { @record.update!(enabled: true) } # (Enabled is the admins': this one case its owner's)
-      @status = "#{@record.name} enabled again: download its tunnels again if they were removed from the device"
-      @json['_message_'] = { label: 'Enable again', text: ERB::Util.html_escape(@status), css_class: 'is-success' }
-      @json['_refresh_'] = true
       respond(@json, :ok)
     end
 
