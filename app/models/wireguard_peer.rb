@@ -17,6 +17,8 @@ class WireguardPeer < ApplicationRecord
 
   belongs_to :wireguard_config, inverse_of: :wireguard_peers
   belongs_to :node, inverse_of: :wireguard_peers
+  # (its connections: kept when it goes, for the history: the database sets them apart)
+  has_many :wireguard_sessions, inverse_of: :wireguard_peer, dependent: nil
 
   encrypts :preshared_key
 
@@ -38,13 +40,14 @@ class WireguardPeer < ApplicationRecord
     {
       label: 'Tunnels',
       menu: { name: 'devices.tunnels', parent: 'devices', label: 'Tunnels', icon: 'fa-route', order: 10 }, # (a user: their devices'; site admins: every one)
-      list: { columns: %i[wireguard_config node ipv4 ipv6 last_handshake_at rx_bytes tx_bytes] },
+      list: { columns: %i[wireguard_config node ipv4 ipv6 last_handshake_at rx_bytes tx_bytes wireguard_sessions] },
       columns: {
         wireguard_config: { label: 'Device' },
         node: { label: 'Exit node' },
         last_handshake_at: { label: 'Last connected' },
         rx_bytes: { label: 'Sent' }, # (the node's received: what the device sent)
-        tx_bytes: { label: 'Received' }
+        tx_bytes: { label: 'Received' },
+        wireguard_sessions: { label: 'Connections' }
       },
       includes: %i[node wireguard_config],
       secrets: %i[preshared_key],

@@ -90,6 +90,35 @@ class DevicesTest < ScaffoldTestCase
     assert_equal 'no access', status.()['value']
   end
 
+  test 'Connections: a user\'s own devices\', an admin every one; Connected at finds those open then; a tunnel\'s count opens its own' do
+    laptop = @laptop.wireguard_peers.find_by!(node: @hub1)
+    phone = @phone.wireguard_peers.find_by!(node: @hub1)
+    t = Time.zone.parse('2026-12-20 10:00')
+    WireguardSession.create!(wireguard_peer: laptop, node: @hub1, label: 'Alice: laptop', endpoint: '198.51.100.1', started_at: t, ended_at: t + 2.hours, rx_bytes: 2048)
+    WireguardSession.create!(wireguard_peer: laptop, node: @hub1, label: 'Alice: laptop', started_at: t + 5.hours)
+    WireguardSession.create!(wireguard_peer: phone, node: @hub1, label: 'Bob: phone', started_at: t + 1.hour, ended_at: t + 1.hour + 30.minutes)
+    WireguardSession.create!(node: @hub1, label: 'Carol: tablet', started_at: t, ended_at: t + 1.minute) # (a deleted device's)
+    connections = '/en/wireguard_sessions'
+    items = ->(params = {}) { scaffold(:get, connections, params).tap { assert_equal 200, it.status, it.body.inspect }.body.dig('_scaffold_', 'items') }
+
+    sign_in(@alice, PASSWORD)
+    rows = items.()
+    assert_equal [ 'Alice: laptop' ] * 2, rows.map { it['label']['value'] }
+    assert_equal [ '', '2 KB' ], rows.map { it['sent']['value'] }, 'newest first'
+    assert_match(/\(connected\)\z/, rows.first['duration']['value'])
+    assert_equal '2 hours', rows.last['duration']['value']
+    assert_not rows.first['_actions_']&.dig('delete'), 'read only'
+
+    sign_in(@admin, PASSWORD)
+    assert_equal 4, items.().size, 'every one, a deleted device\'s too'
+    at = ->(time) { items.(_searching_: { columns: { connected_at: { operator: 'eq', value1: time.strftime('%Y-%m-%dT%H:%M') } } }).map { it['label']['value'] }.sort }
+    assert_equal [ 'Alice: laptop', 'Bob: phone' ], at.(t + 1.hour + 10.minutes)
+    assert_equal [ 'Alice: laptop' ], at.(t + 30.days), 'the open one'
+
+    nested = items.(_nesting_: { parent: 'WireguardPeer', parent_id: laptop.id, association: 'wireguard_sessions' })
+    assert_equal 2, nested.size, 'a tunnel\'s own'
+  end
+
   test 'a user adds a device by its name: theirs, with a tunnel per node' do
     sign_in(@alice, PASSWORD)
     result = scaffold(:post, DEVICES, { name: 'tablet' })

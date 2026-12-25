@@ -19,6 +19,9 @@
 #   wireguard_peers    a config on one node: its tunnel addresses there. A
 #                      user's device is a peer of every node: its download
 #                      holds one tunnel per node, with the same key pair
+#   wireguard_sessions a peer's connections: when it connected to its node and
+#                      disconnected, from where, and its traffic meanwhile
+#                      (NodeSync: each node its own peers'; kept a while)
 #   access_routes      which users reach which servers: a grant of one team
 #                      (every server in it) to one group (its enabled
 #                      members): a user reaches a server only through a
@@ -217,6 +220,35 @@ class CreateVPNSchema < ActiveRecord::Migration[8.1]
     add_index :wireguard_peers, :last_handshake_at
     add_index :wireguard_peers, :created_at
     add_index :wireguard_peers, :updated_at
+
+    # a peer's connection to its node (NodeSync, each minute: opened when it
+    # connects, closed when it hasn't had a handshake for Node::CONNECTED_WITHIN):
+    # when, from where (its endpoint, and its place by GeoIP), its traffic
+    # (the counters at the start; the difference at the end). Kept after its
+    # device is deleted (its peer, node: NULL; its label says whose it was),
+    # for the history; deleted after a while (DeviceHousekeeping)
+    create_table :wireguard_sessions, id: :uuid, default: -> { uuidv7 } do |t|
+      t.references :wireguard_peer, type: :uuid, index: false, foreign_key: { on_delete: :nullify }
+      t.references :node, type: :uuid, index: false, foreign_key: { on_delete: :nullify }
+      t.string :label, null: false                    # the device or server's, when it connected ("Alice: laptop")
+      t.inet :endpoint                                # where it connected from (WireGuard's endpoint, no port)
+      t.string :location                              # its place (GeoIP): "City, Region (CC)"
+      t.datetime :started_at, null: false             # its first handshake
+      t.datetime :ended_at                            # its last handshake (it went within Node::CONNECTED_WITHIN); NULL: connected
+      t.bigint :rx_start, null: false, default: 0     # the node's counters when it connected
+      t.bigint :tx_start, null: false, default: 0
+      t.bigint :rx_bytes, null: false, default: 0     # its traffic meanwhile (at the end)
+      t.bigint :tx_bytes, null: false, default: 0
+      t.timestamps null: false
+
+      t.check_constraint 'ended_at IS NULL OR ended_at >= started_at', name: 'wireguard_sessions_ended_after_started'
+    end
+    add_index :wireguard_sessions, %i[wireguard_peer_id started_at]
+    add_index :wireguard_sessions, %i[node_id ended_at] # (a node's open ones, each minute; its foreign key's)
+    add_index :wireguard_sessions, :started_at
+    add_index :wireguard_sessions, :ended_at
+    add_index :wireguard_sessions, :created_at
+    add_index :wireguard_sessions, :updated_at
 
     # a grant: one team (every server in it, those added later too) to one
     # group (vue_scaffold's: its enabled members); a deleted team or group

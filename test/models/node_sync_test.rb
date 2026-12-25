@@ -340,6 +340,42 @@ class NodeSyncTest < ActiveSupport::TestCase
     assert_equal [ now + 50, 900 ], [ peer(@laptop).reload.last_handshake_at, peer(@laptop).rx_bytes ]
   end
 
+  test 'connections: opened when a peer connects (from where, its counters), kept while it stays, closed at its last handshake with its traffic' do
+    now = Time.current.change(usec: 0)
+    laptop = ->(handshake, rx, tx, endpoint = '198.51.100.1:4000') { "#{@laptop.public_key}\tpsk\t#{endpoint}\t10.10.0.3/32\t#{handshake}\t#{rx}\t#{tx}\t0" }
+    phone = ->(handshake) { "#{@phone.public_key}\tpsk\t[2001:db8::7]:4000\t10.10.0.4/32\t#{handshake}\t5\t6\t0" }
+    dump = ->(*lines) { @shell.dump = (["priv\tpub\t51821\toff"] + lines).join("\n") + "\n" }
+
+    dump.(laptop.((now - 30).to_i, 100, 200), "#{@phone.public_key}\tpsk\t(none)\t10.10.0.4/32\t0\t0\t0\t0")
+    sync.run!(now:)
+    session = WireguardSession.sole
+    assert_equal [ peer(@laptop), @hub.id, 'Alice: laptop', '198.51.100.1', now - 30, nil, 100, 200 ],
+                 [ session.wireguard_peer, session.node_id, session.label, session.endpoint.to_s, session.started_at, session.ended_at, session.rx_start, session.tx_start ]
+
+    dump.(laptop.((now + 90).to_i, 900, 700), phone.((now + 100).to_i)) # (a minute on: the laptop stays, the phone connects)
+    sync.run!(now: now + 120)
+    assert_equal 2, WireguardSession.count, 'the laptop\'s kept; the phone\'s opened'
+    assert_equal '2001:db8::7', WireguardSession.find_by!(wireguard_peer: peer(@phone)).endpoint.to_s
+
+    dump.(laptop.((now + 90).to_i, 1000, 900), phone.((now + 220).to_i)) # (the laptop's last handshake 4 minutes ago: gone)
+    sync.run!(now: now + 330)
+    session.reload
+    assert_equal [ now + 90, 900, 700 ], [ session.ended_at, session.rx_bytes, session.tx_bytes ], 'closed at its last handshake, its traffic since it connected'
+    assert_nil WireguardSession.find_by!(wireguard_peer: peer(@phone)).ended_at
+
+    dump.(laptop.((now + 400).to_i, 50, 60), phone.((now + 400).to_i)) # (back, the interface made again: counters from 0)
+    sync.run!(now: now + 420)
+    assert_equal 2, WireguardSession.where(wireguard_peer: peer(@laptop)).count, 'a new connection'
+    assert_equal 1, WireguardSession.open.where(wireguard_peer: peer(@laptop)).count
+
+    @laptop.destroy! # (deleted: its history kept, apart from it)
+    dump.(phone.((now + 470).to_i))
+    sync.run!(now: now + 480)
+    assert_equal [ nil ], WireguardSession.where(label: 'Alice: laptop').pluck(:wireguard_peer_id).uniq
+    assert_equal 2, WireguardSession.where(label: 'Alice: laptop').count
+    assert WireguardSession.where(label: 'Alice: laptop').all?(&:ended_at), 'its open one closed'
+  end
+
   test 'a failure is recorded on the node, and the next success clears it' do
     @shell.fail_on = 'iptables-restore'
     refute sync.run!

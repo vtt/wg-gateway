@@ -9,7 +9,7 @@ class DeviceHousekeepingTest < ActiveSupport::TestCase
     @hub = Node.create!(name: 'hub1', endpoint: 'hub1.example.org', tunnel_ipv4: '10.10.0.0/24', synced_at: Time.current)
     @alice = VueScaffold::User.create!(login: 'alice', name: 'Alice', email: 'alice@example.invalid')
     @laptop = @alice.wireguard_configs.create!(name: 'laptop')
-    @now = Time.current
+    @now = Time.current.change(usec: 0)
   end
 
   test 'expiry: a week before, then the day before, each once; a new date sends new ones' do
@@ -86,6 +86,22 @@ class DeviceHousekeepingTest < ActiveSupport::TestCase
     assert_in_delta Time.current, @laptop.kept_at, 5
     assert_no_emails { run_at(Time.current + 1.day) }
     assert @laptop.reload.enabled
+  end
+
+  test 'connections: deleted 90 days after they ended; one left open on a node that stopped syncing closed at its last handshake' do
+    peer = @laptop.wireguard_peers.find_by!(node: @hub)
+    old = WireguardSession.create!(wireguard_peer: peer, node: @hub, label: 'Alice: laptop', started_at: @now - 100.days, ended_at: @now - 91.days)
+    recent = WireguardSession.create!(wireguard_peer: peer, node: @hub, label: 'Alice: laptop', started_at: @now - 10.days, ended_at: @now - 9.days)
+    open = WireguardSession.create!(wireguard_peer: peer, node: @hub, label: 'Alice: laptop', started_at: @now - 3.hours, rx_start: 10)
+    peer.update_columns(last_handshake_at: @now - 2.hours, rx_bytes: 110)
+    run_at(@now)
+    assert_not WireguardSession.exists?(old.id)
+    assert WireguardSession.exists?(recent.id)
+    assert_nil open.reload.ended_at, 'its node syncing: its own to close'
+
+    @hub.update_columns(synced_at: @now - 2.hours)
+    run_at(@now)
+    assert_equal [ @now - 2.hours, 100 ], [ open.reload.ended_at, open.rx_bytes ]
   end
 
   test 'only the leader node: the first enabled node by name syncing; the next one when it stops' do

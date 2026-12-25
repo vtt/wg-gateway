@@ -28,6 +28,17 @@ target: WireguardConfig
 <li><strong>Delete</strong>: removes the device and its tunnels from every exit node. Delete devices you no longer use: you may have up to 10.</li>
 </ul>
 
+<h3>Connections: the history</h3>
+<p><strong>Devices › Connections</strong> lists each time a tunnel connected: you see your own devices', a site admin sees everyone's (servers behind NAT too, and those of devices since deleted). Newest first.</p>
+<ul>
+<li><strong>Device</strong> and <strong>Exit node</strong>.</li>
+<li><strong>Connected</strong>: its first handshake. <strong>Disconnected</strong>: its last one; the device went within three minutes after it. Empty while it's connected.</li>
+<li><strong>Duration</strong>, and <strong>(connected)</strong> while it still is.</li>
+<li><strong>From</strong>: the address it connected from, as the exit node saw it (your network's public address, not the device's own), and its <strong>Place</strong>, roughly, where it's known.</li>
+<li><strong>Sent</strong> and <strong>Received</strong>: its traffic during that connection (while it's connected, as of the last five-minute update).</li>
+</ul>
+<p>To see what was connected at a given moment ("was it on last night?", "who was connected when this happened?"), add <strong>Connected at</strong> to the advanced search and give the date and time. A connection whose device roams (Wi-Fi to mobile data) stays one connection, with the address it started from. Connections are kept for 90 days after they end.</p>
+
 <h3>Expiry and unused devices</h3>
 <p>Every hour the app checks the devices, and emails their owners:</p>
 <ul>
@@ -46,5 +57,6 @@ target: WireguardConfig
 <li><strong>IPv4</strong> and <strong>IPv6</strong>: the device's address in that node's tunnel subnet. It's the address the servers see your connections come from.</li>
 <li><strong>Last connected</strong>: its latest WireGuard handshake, recorded within about a minute of the device connecting. WireGuard repeats the handshake about every two minutes while a tunnel is in use, so a time older than a few minutes means it isn't connected now.</li>
 <li><strong>Sent</strong> and <strong>Received</strong>: the traffic the device has sent and received through that node, updated every five minutes. They start again from zero when the node restarts.</li>
+<li><strong>Connections</strong>: how many times it connected (kept 90 days). The count opens them (below).</li>
 </ul>
 <p><strong>Download</strong> on a tunnel gives that node's <code>.conf</code> alone. <strong>QR code</strong> shows it as a QR code for the WireGuard app on a phone to scan (see <a href="#help:vpn.connecting">Connecting your devices</a>); it counts as a download.</p>

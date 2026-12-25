@@ -133,6 +133,7 @@ VPN_NODE=hub1 VPN_INTERFACE=wg-vpn0 bin/rails server
 | `VPN_MAX_DEVICES` | `10` | devices per user |
 | `VPN_STALE_DAYS` | `90` | a device idle this many days is stale: flagged, its owner emailed |
 | `VPN_STALE_DISABLE_DAYS` | `180` | a device idle this many days is disabled (`0`: never) |
+| `VPN_CONNECTION_DAYS` | `90` | connections (Devices › Connections) kept this many days after they ended (`0`: for good) |
 
 Replication is configured in `config/replication.yml` (see
 `config/replication.yml.example`), single sign-on in `config/sso.yml` (see

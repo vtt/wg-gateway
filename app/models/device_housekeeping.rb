@@ -12,6 +12,10 @@
 #   (stale_disabled_at, audited) and its owner told. The owner may enable it
 #   again (Edit: Enabled), its idle time counted from then.
 #
+# - Connections (WireguardSession): those ended longer ago than
+#   connection_history deleted; those left open on a node that stopped
+#   syncing (it can't close them) closed at their last recorded handshake.
+#
 # Only enabled devices of enabled users, not expired; emails only to an owner
 # with an address.
 module DeviceHousekeeping
@@ -31,6 +35,7 @@ module DeviceHousekeeping
   end
 
   def run!(now = Time.current)
+    connections(now)
     devices = WireguardConfig.unscoped.devices.active.includes(:configurable).to_a
                              .select { it.configurable.is_a?(VueScaffold::User) && it.configurable.enabled }
     handshakes = WireguardPeer.where(wireguard_config_id: devices.map(&:id)).group(:wireguard_config_id).maximum(:last_handshake_at)
@@ -67,4 +72,15 @@ module DeviceHousekeeping
   end
 
   def owner_email?(config) = config.configurable.email.present?
+
+  def connections(now)
+    keep = Rails.application.config.x.vpn.connection_history
+    VueScaffold.trusted_write do
+      WireguardSession.where(ended_at: ...(now - keep)).in_batches(of: 1000) { it.delete_all } if keep.positive?
+    end
+    syncing = Node.where(enabled: true).where(synced_at: (now - Server::NODE_STALE_AFTER)..).select(:id)
+    WireguardSession.open.where.not(node_id: syncing).or(WireguardSession.open.where(node_id: nil)).includes(:wireguard_peer).find_each { it.close!(now:) }
+  rescue StandardError => e
+    Rails.logger.error("[DeviceHousekeeping] connections: #{e.class}: #{e.message}")
+  end
 end
