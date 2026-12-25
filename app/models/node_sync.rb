@@ -208,21 +208,37 @@ class NodeSync
   def self.since(before, now) = now.to_i >= before.to_i ? now.to_i - before.to_i : now.to_i
 
   # the hour's usage, added up in the state file: its traffic, the most
-  # devices and servers connected at once; the hour before written once
-  # it's over (NodeUsage), never failing the sync for it
+  # devices and servers connected at once; the hours before written once
+  # they're over (NodeUsage). One that can't be written yet (the database,
+  # replication refusing it) waits in the state file, tried again each
+  # minute (the latest USAGE_UNWRITTEN kept), while the hour goes on
+  # counting; never failing the sync for it
+  USAGE_UNWRITTEN = 48
+
   def track_usage(entries, now, traffic: [ 0, 0 ])
     usage = state['usage'].is_a?(Hash) ? state['usage'] : {}
+    unwritten = Array(state['usage_unwritten'])
     hour = now.beginning_of_hour.to_i
     if usage['hour'] && usage['hour'] != hour
-      NodeUsage.record!(node, usage)
+      unwritten << usage
       usage = {}
     end
+    unwritten = unwritten.last(USAGE_UNWRITTEN).reject { write_usage(it) }
     kinds = kinds_of(connected_keys(entries, now))
     usage = usage.merge('hour' => hour, 'rx' => usage['rx'].to_i + traffic[0], 'tx' => usage['tx'].to_i + traffic[1],
                         'devices' => [ usage['devices'].to_i, kinds[:devices] ].max, 'servers' => [ usage['servers'].to_i, kinds[:servers] ].max)
-    save_state(usage:)
+    save_state(usage:, usage_unwritten: unwritten)
   rescue StandardError => e
     Rails.logger.error("[NodeSync] #{node.name}: usage: #{e.class}: #{e.message}")
+  end
+
+  # true once written
+  def write_usage(usage)
+    NodeUsage.record!(node, usage)
+    true
+  rescue StandardError => e
+    Rails.logger.error("[NodeSync] #{node.name}: usage of #{Time.zone.at(usage['hour'].to_i)}: #{e.class}: #{e.message} (tried again next minute)")
+    false
   end
 
   # its peers' connections: one opened for each peer connected now without

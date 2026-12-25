@@ -4,6 +4,11 @@ require "rails/test_help"
 require "webmock/minitest" # (no real HTTP: IP2Location's download stubbed)
 Dir[File.expand_path('support/**/*.rb', __dir__)].each { require it }
 
+# a write the cluster would refuse (a claimed unique index set by upsert,
+# update_columns, raw SQL, without a claim) fails its test here, not on the
+# nodes (vue_scaffold's replication: vs_unique_after_the_fact, Claiming)
+VueScaffold::Replication::WriteCheck.enable!
+
 module ActiveSupport
   class TestCase
     # One process: parallel workers each need their own database, loaded

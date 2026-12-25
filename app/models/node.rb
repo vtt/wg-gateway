@@ -51,11 +51,21 @@ class Node < ApplicationRecord
   end
 
   # this machine's node from now on, whatever it's renamed to (the machine's
-  # own write, from its sync or its deploy)
+  # own write, from its sync or its deploy). instance is unique across the
+  # cluster: claimed there first, as a save would (a cluster refuses it
+  # unclaimed), and refused if another node holds it
   def claim!(key = self.class.local_name)
     return self if instance == key || key.blank?
 
-    VueScaffold.trusted_write { update_columns(instance: key) }
+    VueScaffold.trusted_write do
+      self.class.transaction do
+        self.instance = key
+        result = VueScaffold::Replication::Claiming.claim_records!(self.class, [ self ])
+        raise ActiveRecord::RecordNotUnique, "node instance #{key} is another node's (#{result[:status]})" if result[:refused]
+
+        update_columns(instance: key)
+      end
+    end
     self
   end
 

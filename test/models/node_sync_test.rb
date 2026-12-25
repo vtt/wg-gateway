@@ -400,6 +400,29 @@ class NodeSyncTest < ActiveSupport::TestCase
     sync.run!(now: hour + 126.minutes)
     assert_equal [ [ hour, 1005, 906, 2 ], [ hour + 1.hour, 50, 60, 1 ] ], NodeUsage.order(:hour).pluck(:hour, :rx_bytes, :tx_bytes, :devices_peak), 'counted from 0 after the reset'
     assert_equal [ 30, 10 ], sync.send(:state)['usage'].values_at('rx', 'tx'), 'the hour after: in the state file'
+
+    failing = ->(*) { raise ActiveRecord::StatementInvalid, 'refused' } # (an hour that can't be written: it waits, the next counts on)
+    NodeUsage.singleton_class.alias_method :record_for_real!, :record!
+    NodeUsage.define_singleton_method(:record!, &failing)
+    dump.(laptop.(hour + 185.minutes, 100, 90), phone.(hour + 11.minutes, 5, 6))
+    sync.run!(now: hour + 186.minutes)
+    assert_equal 2, NodeUsage.count
+    assert_equal [ [ (hour + 2.hours).to_i, 30, 10 ] ], sync.send(:state)['usage_unwritten'].map { it.values_at('hour', 'rx', 'tx') }
+    assert_equal [ 20, 20 ], sync.send(:state)['usage'].values_at('rx', 'tx'), 'the new hour counting meanwhile'
+  ensure
+    if NodeUsage.singleton_class.method_defined?(:record_for_real!)
+      NodeUsage.singleton_class.alias_method :record!, :record_for_real!
+      NodeUsage.singleton_class.remove_method :record_for_real!
+    end
+  end
+
+  test 'usage: an hour that couldn\'t be written is written at the next minute' do
+    hour = Time.current.beginning_of_hour - 2.hours
+    File.write(sync.send(:state_path).tap { FileUtils.mkdir_p(it.dirname) }, JSON.generate('usage_unwritten' => [ { 'hour' => hour.to_i, 'rx' => 7, 'tx' => 8, 'devices' => 1, 'servers' => 0 } ]))
+    @shell.dump = "priv\tpub\t51821\toff\n"
+    sync.run!(now: hour + 2.hours + 5.minutes)
+    assert_equal [ [ hour, 7, 8 ] ], NodeUsage.pluck(:hour, :rx_bytes, :tx_bytes)
+    assert_empty sync.send(:state)['usage_unwritten']
   end
 
   test 'a failure is recorded on the node, and the next success clears it' do

@@ -8,6 +8,11 @@ class NodeUsage < ApplicationRecord
 
   belongs_to :node
 
+  # an hour once a node: only the node's own sync writes its rows (upsert,
+  # no claim across the cluster: no other node ever writes them), so a
+  # duplicate can't come from elsewhere, and merges if it did
+  vs_unique_after_the_fact :index_node_usages_on_node_id_and_hour
+
   # the hour added up in the state file ({ 'hour' => epoch, 'rx', 'tx',
   # 'devices', 'servers' }); an hour written already (the state file older
   # than the row): replaced, never twice
