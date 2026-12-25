@@ -105,6 +105,9 @@ Rails.application.config.to_prepare do
           [ node.enabled ? node.name : "#{node.name} (disabled)", "#{node.endpoint}:#{node.listen_port}", synced, connected.fetch(node.id, {}).values.sum, connected.dig(node.id, :devices).to_i, node.sync_error ]
         end
       end
+      # the last 30 days: users connected and each exit node's traffic, a day a
+      # bar (app/models/usage_chart.rb: NodeUsage, WireguardSession)
+      d.html('Usage', id: 'usage', order: 7, refresh: 900, admin: true) { UsageChart.html }
       # the release, Puma's workers and memory (app/models/app_status.rb)
       d.values('Version', id: 'version', area: :left, order: 20, refresh: 60, admin: true) { AppStatus.values }
       # each service running or not, its version (app/models/app_status.rb, as postgrid's)

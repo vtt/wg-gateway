@@ -13,6 +13,7 @@ class Node < ApplicationRecord
 
   has_one :wireguard_config, as: :configurable, dependent: :destroy # its interface's key pair
   has_many :wireguard_peers, inverse_of: :node, dependent: :destroy
+  has_many :node_usages, dependent: nil # (its hours: the foreign key takes them with it)
 
   scope :enabled, -> { where(enabled: true) }
   # the nodes whose tunnel subnets overlap network (a CIDR: one holds the other)

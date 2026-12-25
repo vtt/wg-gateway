@@ -376,6 +376,32 @@ class NodeSyncTest < ActiveSupport::TestCase
     assert WireguardSession.where(label: 'Alice: laptop').all?(&:ended_at), 'its open one closed'
   end
 
+  test 'usage: the hour\'s traffic and most devices at once added up in the state file, written once the hour is over' do
+    hour = Time.current.beginning_of_hour - 3.hours
+    laptop = ->(handshake, rx, tx) { "#{@laptop.public_key}\tpsk\t198.51.100.1:4000\t10.10.0.3/32\t#{handshake.to_i}\t#{rx}\t#{tx}\t0" }
+    phone = ->(handshake, rx, tx) { "#{@phone.public_key}\tpsk\t198.51.100.2:4000\t10.10.0.4/32\t#{handshake.to_i}\t#{rx}\t#{tx}\t0" }
+    dump = ->(*lines) { @shell.dump = ([ "priv\tpub\t51821\toff" ] + lines).join("\n") + "\n" }
+
+    dump.(laptop.(hour + 9.minutes, 100, 200), phone.(0, 0, 0))
+    sync.run!(now: hour + 10.minutes) # (stats: the laptop's 100 and 200 since nothing)
+    dump.(laptop.(hour + 11.minutes, 100, 200), phone.(hour + 11.minutes, 5, 6))
+    sync.run!(now: hour + 12.minutes) # (a minute's check: two devices at once)
+    dump.(laptop.(hour + 15.minutes, 1000, 900), phone.(hour + 11.minutes, 5, 6))
+    sync.run!(now: hour + 16.minutes) # (stats: +900 +700, the phone's +5 +6)
+    assert_empty NodeUsage.all, 'nothing written while the hour lasts'
+    assert_equal [ 1005, 906, 2 ], sync.send(:state)['usage'].values_at('rx', 'tx', 'devices')
+
+    dump.(laptop.(hour + 61.minutes, 50, 60), phone.(hour + 11.minutes, 5, 6)) # (the next hour; the interface made again: from 0)
+    sync.run!(now: hour + 62.minutes)
+    usage = NodeUsage.sole
+    assert_equal [ @hub.id, hour, 1005, 906, 2, 0 ], [ usage.node_id, usage.hour, usage.rx_bytes, usage.tx_bytes, usage.devices_peak, usage.servers_peak ]
+
+    dump.(laptop.(hour + 125.minutes, 80, 70), phone.(hour + 11.minutes, 5, 6))
+    sync.run!(now: hour + 126.minutes)
+    assert_equal [ [ hour, 1005, 906, 2 ], [ hour + 1.hour, 50, 60, 1 ] ], NodeUsage.order(:hour).pluck(:hour, :rx_bytes, :tx_bytes, :devices_peak), 'counted from 0 after the reset'
+    assert_equal [ 30, 10 ], sync.send(:state)['usage'].values_at('rx', 'tx'), 'the hour after: in the state file'
+  end
+
   test 'a failure is recorded on the node, and the next success clears it' do
     @shell.fail_on = 'iptables-restore'
     refute sync.run!

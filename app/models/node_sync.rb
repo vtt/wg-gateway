@@ -62,7 +62,10 @@
 # writes nothing in between: its traffic changes all the time, and every
 # write is replicated to every node. Each minute too, its peers' connections
 # (WireguardSession): one opened when a peer connects, closed when it hasn't
-# had a handshake for Node::CONNECTED_WITHIN.
+# had a handshake for Node::CONNECTED_WITHIN. And its usage (NodeUsage):
+# the traffic since the last stats and the devices and servers connected
+# each minute, added up in the state file and written once the hour is over
+# (one write an hour).
 #
 # Commands that need root run with `sudo -n`, each exactly as
 # #privileged_commands lists them: `bin/rails vpn:sudoers` writes the sudo
@@ -166,14 +169,18 @@ class NodeSync
     peers = node.wireguard_peers.includes(:node, wireguard_config: :configurable).index_by { it.wireguard_config.public_key }
     entries = dump_entries
     in_use = []
+    traffic = [ 0, 0 ]
     entries.each do |key, handshake, rx, tx|
       peer = peers[key] or next
+      traffic[0] += self.class.since(peer.rx_bytes, rx)
+      traffic[1] += self.class.since(peer.tx_bytes, tx)
       values = { last_handshake_at: handshake, rx_bytes: rx, tx_bytes: tx }
       in_use << peer if handshake && handshake != peer.last_handshake_at # (a new handshake: in use)
       peer.update_columns(values) if values.any? { |column, value| peer[column] != value }
     end
     save_state(stats_at: now.to_i, connected: connected_keys(entries, now))
     track_sessions(entries, now)
+    track_usage(entries, now, traffic:)
     remind(in_use) # (the ones connected a while too: access granted while they were)
   end
 
@@ -193,6 +200,29 @@ class NodeSync
     end
     save_state(connected:)
     track_sessions(entries, now)
+    track_usage(entries, now)
+  end
+
+  # bytes since the last count: a counter gone back (the interface made
+  # again, the peer new) counts from zero
+  def self.since(before, now) = now.to_i >= before.to_i ? now.to_i - before.to_i : now.to_i
+
+  # the hour's usage, added up in the state file: its traffic, the most
+  # devices and servers connected at once; the hour before written once
+  # it's over (NodeUsage), never failing the sync for it
+  def track_usage(entries, now, traffic: [ 0, 0 ])
+    usage = state['usage'].is_a?(Hash) ? state['usage'] : {}
+    hour = now.beginning_of_hour.to_i
+    if usage['hour'] && usage['hour'] != hour
+      NodeUsage.record!(node, usage)
+      usage = {}
+    end
+    kinds = kinds_of(connected_keys(entries, now))
+    usage = usage.merge('hour' => hour, 'rx' => usage['rx'].to_i + traffic[0], 'tx' => usage['tx'].to_i + traffic[1],
+                        'devices' => [ usage['devices'].to_i, kinds[:devices] ].max, 'servers' => [ usage['servers'].to_i, kinds[:servers] ].max)
+    save_state(usage:)
+  rescue StandardError => e
+    Rails.logger.error("[NodeSync] #{node.name}: usage: #{e.class}: #{e.message}")
   end
 
   # its peers' connections: one opened for each peer connected now without
@@ -237,8 +267,10 @@ class NodeSync
 
   # those, as { devices: n, servers: n }: each key's config a user's device or
   # a server behind NAT (Node::CONNECTED_KINDS)
-  def connected_by_kind(now = Time.current)
-    types = WireguardConfig.unscoped.where(public_key: connected_keys(dump_entries, now)).pluck(:configurable_type)
+  def connected_by_kind(now = Time.current) = kinds_of(connected_keys(dump_entries, now))
+
+  def kinds_of(keys)
+    types = keys.empty? ? [] : WireguardConfig.unscoped.where(public_key: keys).pluck(:configurable_type)
     counts = { devices: 0, servers: 0 }
     types.each { |type| (kind = Node::CONNECTED_KINDS[type]) && counts[kind] += 1 }
     counts

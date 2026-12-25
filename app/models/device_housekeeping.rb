@@ -77,6 +77,7 @@ module DeviceHousekeeping
     keep = Rails.application.config.x.vpn.connection_history
     VueScaffold.trusted_write do
       WireguardSession.where(ended_at: ...(now - keep)).in_batches(of: 1000) { it.delete_all } if keep.positive?
+      NodeUsage.where(hour: ...(now - NodeUsage::KEEP)).in_batches(of: 1000) { it.delete_all }
     end
     syncing = Node.where(enabled: true).where(synced_at: (now - Server::NODE_STALE_AFTER)..).select(:id)
     WireguardSession.open.where.not(node_id: syncing).or(WireguardSession.open.where(node_id: nil)).includes(:wireguard_peer).find_each { it.close!(now:) }

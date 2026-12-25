@@ -22,6 +22,7 @@
 #   wireguard_sessions a peer's connections: when it connected to its node and
 #                      disconnected, from where, and its traffic meanwhile
 #                      (NodeSync: each node its own peers'; kept a while)
+#   node_usages        each exit node's traffic and peak connections, an hour a row
 #   access_notices     what each user was last told they reach (an email when
 #                      it changes, an hour after the last change)
 #   access_paths       (a view) every way a user reaches a server
@@ -276,6 +277,24 @@ class CreateVPNSchema < ActiveRecord::Migration[8.1]
     add_index :access_routes, :expires_at
     add_index :access_routes, :created_at
     add_index :access_routes, :updated_at
+
+    # each exit node's usage, an hour a row (NodeUsage: Home's Usage): the
+    # traffic through it in that hour (every tunnel's, devices' and servers'
+    # behind NAT) and the most devices and servers connected at once;
+    # written by the node's own sync when the hour is over (one write an hour)
+    create_table :node_usages, id: :uuid, default: -> { uuidv7 } do |t|
+      t.references :node, type: :uuid, null: false, index: false, foreign_key: { on_delete: :cascade }
+      t.datetime :hour, null: false                  # its start
+      t.bigint :rx_bytes, null: false, default: 0    # received from the tunnels' far ends
+      t.bigint :tx_bytes, null: false, default: 0    # sent to them
+      t.integer :devices_peak, null: false, default: 0
+      t.integer :servers_peak, null: false, default: 0
+      t.timestamps null: false
+    end
+    add_index :node_usages, %i[node_id hour], unique: true # (an hour once a node; a node's)
+    add_index :node_usages, :hour
+    add_index :node_usages, :created_at
+    add_index :node_usages, :updated_at
 
     # what a user was last told they reach (AccessNotice): the servers in
     # their last email (or found when the notices began: none sent for those),

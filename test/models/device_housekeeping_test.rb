@@ -104,6 +104,14 @@ class DeviceHousekeepingTest < ActiveSupport::TestCase
     assert_equal [ @now - 2.hours, 100 ], [ open.reload.ended_at, open.rx_bytes ]
   end
 
+  test 'usage: an exit node\'s hours kept 400 days' do
+    old = NodeUsage.create!(node: @hub, hour: (@now - 401.days).beginning_of_hour, rx_bytes: 1)
+    kept = NodeUsage.create!(node: @hub, hour: (@now - 399.days).beginning_of_hour, rx_bytes: 1)
+    run_at(@now)
+    assert_equal [ kept.id ], NodeUsage.pluck(:id)
+    assert_not NodeUsage.exists?(old.id)
+  end
+
   test 'only the leader node: the first enabled node by name syncing; the next one when it stops' do
     @laptop.update_columns(created_at: @now - 200.days)
     hub0 = Node.create!(name: 'hub0', endpoint: 'hub0.example.org', tunnel_ipv4: '10.20.0.0/24', synced_at: @now)
