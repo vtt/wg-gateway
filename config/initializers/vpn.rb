@@ -18,3 +18,9 @@ Rails.application.config.to_prepare do
   VueScaffold::Group.include(VPNGroup, NodeSyncTrigger)
   VueScaffold::Membership.include(NodeSyncTrigger)
 end
+
+# Device housekeeping (DeviceHousekeeping): a device idle this many days (no
+# handshake on any exit node, nor made or enabled again since) is stale, its
+# owner emailed; disabled after the second (0: never disabled)
+Rails.application.config.x.vpn.stale_after = ENV.fetch('VPN_STALE_DAYS', 90).to_i.days
+Rails.application.config.x.vpn.stale_disable_after = ENV.fetch('VPN_STALE_DISABLE_DAYS', 180).to_i.days

@@ -1,0 +1,9 @@
+Your VPN device "<%= @device %>" hasn't connected since <%= @since.to_date.to_fs(:long) %>.
+<% if @disable_on -%>
+
+Unless it connects before <%= @disable_on.to_fs(:long) %>, it will be disabled then: an unused device's key is a risk if the device is lost or given away.
+<% end -%>
+
+Still using it? Just connect it once. Not any more? Delete it on the Devices screen:
+
+<%= @url %>

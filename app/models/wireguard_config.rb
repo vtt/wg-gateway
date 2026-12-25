@@ -22,6 +22,8 @@ class WireguardConfig < ApplicationRecord
   OWNER_PERMISSIONS = %w[read create update delete regenerate].freeze
   # columns only site admins write
   ADMIN_COLUMNS = %w[enabled expires_at allowed_ips masquerade].freeze
+  # its latest handshake on any node (Devices: Last connected sorted)
+  LAST_CONNECTED_SQL = '(SELECT max(p.last_handshake_at) FROM wireguard_peers p WHERE p.wireguard_config_id = wireguard_configs.id)'
   # the owner's name (Devices: Owner searched, sorted)
   OWNER_NAME_SQL = "CASE wireguard_configs.configurable_type WHEN 'VueScaffold::User' THEN (SELECT u.name FROM admin.users u WHERE u.id = wireguard_configs.configurable_id) " \
                    "WHEN 'Server' THEN (SELECT s.name FROM servers s WHERE s.id = wireguard_configs.configurable_id) END"
@@ -60,6 +62,9 @@ class WireguardConfig < ApplicationRecord
   validate :device_limit, on: :create, if: :device?
 
   after_create :provision_peers, unless: :node?
+  # enabled again after being disabled for being stale (its Enable again, or
+  # an admin's edit): its idle time from now, warned afresh (DeviceHousekeeping)
+  before_save :kept, if: -> { stale_disabled_at && will_save_change_to_enabled?(from: false, to: true) }
   # new keys: new preshared keys with every node too (the system's write)
   after_update :renew_preshared_keys, if: :saved_change_to_private_key?
 
@@ -67,8 +72,8 @@ class WireguardConfig < ApplicationRecord
     {
       label: 'Devices',
       menu: { name: 'devices', label: 'Devices', icon: 'fa-laptop', order: 200 }, # (Home 10, VPN 100, Devices 200, Security, Maintenance: db/seeds.rb)
-      list: { columns: %i[name configurable enabled expires_at wireguard_peers] },
-      show: { columns: %i[name configurable enabled expires_at vpn_dns public_key persistent_keepalive allowed_ips masquerade wireguard_peers] },
+      list: { columns: %i[name configurable enabled expires_at last_connected wireguard_peers] },
+      show: { columns: %i[name configurable enabled expires_at last_connected vpn_dns public_key persistent_keepalive allowed_ips masquerade wireguard_peers] },
       create: { columns: %i[name enabled expires_at vpn_dns persistent_keepalive allowed_ips masquerade] },
       columns: {
         # (searched and sorted by its name: a user's, a server's)
@@ -76,6 +81,8 @@ class WireguardConfig < ApplicationRecord
         # (search only: the searcher's own devices, vs_search_mine; Home's My devices)
         mine: { label: 'Mine', search_ui: :select, options: { select: [ %w[Yes yes] ] } },
         wireguard_peers: { label: 'Tunnels' },
+        last_connected: { label: 'Last connected', sort_sql: LAST_CONNECTED_SQL,
+                          description: 'Its latest handshake on any exit node; stale when idle that long (DeviceHousekeeping), disabled later' },
         public_key: { label: 'Public key' },
         vpn_dns: { label: 'VPN names', description: "Servers by name (alex-home.#{Rails.application.config.x.vpn.dns_zone}): its DNS then goes through the exit node while connected. Download again after changing it" },
         masquerade: { description: 'Its download NATs the tunnels out to its LAN (wg-quick PostUp, Linux): the LAN sees this server, no routes back needed' }
@@ -90,7 +97,9 @@ class WireguardConfig < ApplicationRecord
         download_all: { type: :member, client: 'download_when_ready', permission: 'download_all', label: 'Download all', icon: 'fa-file-archive' },
         download_all_ready: { type: :member, menu: false, permission: 'download_all' },
         # (every tunnel's QR code in one dialog, for a phone to scan one by one)
-        qr_codes: { type: :member, label: 'QR codes', icon: 'fa-qrcode' }
+        qr_codes: { type: :member, label: 'QR codes', icon: 'fa-qrcode' },
+        # (disabled for being stale: its owner turns it back on, Enabled being the admins')
+        enable_again: { type: :member, label: 'Enable again', icon: 'fa-toggle-on', hidden: true }
       }
     }
   end
@@ -103,6 +112,9 @@ class WireguardConfig < ApplicationRecord
   # who the rules judge: the user an admin simulates, else the user (the gem
   # passes the admin, with simulated_user set; its own rules do the same)
   def self.acting(user) = (user.simulated_user if user.respond_to?(:simulated_user)) || user
+
+  # (DeviceHousekeeping's marks)
+  def self.vs_untracked_columns = %w[expiry_reminded stale_notified_at]
 
   def self.vs_download_actions = %w[download_all] # (a link the browser opens: a zip of its tunnels' .conf files)
 
@@ -144,6 +156,13 @@ class WireguardConfig < ApplicationRecord
   # a device's, to whoever downloads it all: its owner (a server's goes onto the server)
   def self.qr_codes_authorized_for?(user, record = nil, options = {})
     record ? record.device? && record.authorized_for?(user, 'download_all', options) : authorized_for?(user, 'download_all', options)
+  end
+
+  # a device disabled for being stale, to its owner (and site admins)
+  def self.enable_again_authorized_for?(user, record = nil, options = {})
+    return signed_in?(user) if record.nil?
+
+    record.device? && !record.enabled && record.stale_disabled_at.present? && signed_in?(user) && (acting(user).admin? || record.owned_by?(user))
   end
 
   # signed-in users get the list, New and the actions (on their own devices)
@@ -251,11 +270,44 @@ class WireguardConfig < ApplicationRecord
       respond(@json, :ok)
     end
 
+    def action_enable_again
+      return unauthorized unless @model.enable_again_authorized_for?(@user, @record)
+
+      VueScaffold.trusted_write { @record.update!(enabled: true) } # (Enabled is the admins': this one case its owner's)
+      @status = "#{@record.name} enabled again: download its tunnels again if they were removed from the device"
+      @json['_message_'] = { label: 'Enable again', text: ERB::Util.html_escape(@status), css_class: 'is-success' }
+      @json['_refresh_'] = true
+      respond(@json, :ok)
+    end
+
     def action_regenerate
       @record.regenerate_keys!
       @status = 'New keys made: download its tunnels again'
       @json['_refresh_'] = true
       respond(@json, :ok)
+    end
+  end
+
+  # idle since: its latest handshake on any node, or when it was made or
+  # enabled again (kept_at) if later (DeviceHousekeeping)
+  def idle_since(last_handshake = wireguard_peers.maximum(:last_handshake_at)) = [ last_handshake, kept_at, created_at ].compact.max
+
+  # the Devices list's Last connected: when, flagged stale, or disabled for it
+  module ScaffoldColumns
+    def wireguard_config_last_connected_column(record, _config)
+      @last_handshakes ||= WireguardPeer.where(wireguard_config_id: Array(@records).map(&:id) | [ record.id ]).group(:wireguard_config_id).maximum(:last_handshake_at)
+      seen = @last_handshakes[record.id]
+      text = seen ? "#{ActionController::Base.helpers.time_ago_in_words(seen)} ago" : 'never'
+      return { value: text, sort_value: seen.to_i } unless record.device?
+
+      if record.stale_disabled_at
+        note, css = 'disabled: stale', 'has-text-danger'
+      elsif record.enabled && Time.current - record.idle_since(seen) >= DeviceHousekeeping.stale_after
+        note, css = 'stale', 'has-text-warning-dark'
+      end
+      return { value: text, sort_value: seen.to_i } unless note
+
+      { value: "#{text} (#{note})", sort_value: seen.to_i, html: %(#{ERB::Util.h(text)} <span class="#{css}">(#{note})</span>) }
     end
   end
 
@@ -275,6 +327,12 @@ class WireguardConfig < ApplicationRecord
   def regenerate_keys! = update!(private_key: WireguardKey.generate_private_key)
 
   private
+
+  def kept
+    self.stale_disabled_at = nil
+    self.stale_notified_at = nil
+    self.kept_at = Time.current
+  end
 
   def generate_private_key = self.private_key = WireguardKey.generate_private_key
 

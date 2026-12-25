@@ -12,6 +12,7 @@ target: WireguardConfig
 <li><strong>Name</strong>: the name you gave it.</li>
 <li><strong>Owner</strong>: whose device it is. Sort by it, or add <strong>Owner</strong> (by name) to the advanced search.</li>
 <li><strong>Enabled</strong> and <strong>Expires at</strong>: a device that is disabled or past its expiry can't connect and can't be downloaded. Only a site admin sets these.</li>
+<li><strong>Last connected</strong>: its latest handshake on any exit node, or <strong>never</strong>. <strong>(stale)</strong> when it hasn't connected for 90 days; <strong>(disabled: stale)</strong> once the app has disabled it (below).</li>
 <li><strong>Tunnels</strong>: its tunnels, one per exit node. The count opens them (see <a href="#help:vs.nested">Nested screens</a>).</li>
 </ul>
 <p>A device's <strong>Show</strong> adds its <strong>Public key</strong> and <strong>Persistent keepalive</strong>. The keepalive (25 seconds by default) keeps the tunnel open through home routers and mobile networks. Leave it as it is unless you have a reason.</p>
@@ -22,9 +23,19 @@ target: WireguardConfig
 <li><strong>Download all</strong>: a zip named after the device, with one <code>.conf</code> per exit node (see <a href="#help:vpn.connecting">Connecting your devices</a>).</li>
 <li><strong>QR codes</strong>: the same tunnels as QR codes, one per exit node in one window, for the WireGuard app on a phone to scan one after another. It counts as a download.</li>
 <li><strong>New keys</strong>: gives the device a new key pair, and its tunnels new preshared keys. Use it when a config may have been seen by someone else, or a device was lost. The copies already imported stop connecting until you download and import again.</li>
+<li><strong>Enable again</strong>: only on a device the app disabled for being stale (below). It's back at once; if you removed its tunnels from the device, download them again.</li>
 <li><strong>Edit</strong>: rename it, change its keepalive, or tick <strong>VPN names</strong> (below). Its addresses and keys stay the same, so its config still works after a rename or a new keepalive.</li>
 <li><strong>Delete</strong>: removes the device and its tunnels from every exit node. Delete devices you no longer use: you may have up to 10.</li>
 </ul>
+
+<h3>Expiry and unused devices</h3>
+<p>Every hour the app checks the devices, and emails their owners:</p>
+<ul>
+<li><strong>Expiring</strong>: a week before a device's <strong>Expires at</strong>, and again the day before. Only a site admin can extend it.</li>
+<li><strong>Stale</strong>: a device that hasn't connected for 90 days (counted from when it was made, if it never has) is marked <strong>(stale)</strong>, and its owner is emailed the date it will be disabled. Connecting it once is enough to keep it.</li>
+<li><strong>Disabled</strong>: after 180 days without connecting, the app disables it and tells its owner. Nothing is deleted: its owner chooses <strong>Enable again</strong> on its menu, and its 90 days start over from then.</li>
+</ul>
+<p>An unused device's key still opens the VPN if the device is lost, sold or given away: this keeps such keys from piling up. Each email is sent once (a new expiry date sends new ones), and the disabling is in the device's audit trail. A device a site admin disabled stays disabled until a site admin enables it.</p>
 
 <h3>VPN names</h3>
 <p>Tick <strong>VPN names</strong> on a device (<strong>Edit</strong>) to reach servers by name: <code>ssh alex-home</code>. Download its config again afterwards. While it's connected, all its name lookups then go through the exit node. See <a href="#help:vpn.names">VPN names</a> for what that changes, and which servers have names.</p>

@@ -150,6 +150,14 @@ class CreateVPNSchema < ActiveRecord::Migration[8.1]
       t.boolean :masquerade, null: false, default: false # a server's: its download's PostUp NATs the tunnels out to its LAN
       t.boolean :vpn_dns, null: false, default: false    # a device's: its DNS the exit node's resolver (the servers' names)
       t.datetime :expires_at                          # a device may be time-limited
+      # a device's housekeeping (DeviceHousekeeping): the expiry reminder last
+      # sent ("<expires_at epoch>/<days before>"), the stale warning sent, when
+      # it was disabled for being stale, and when its owner enabled it again
+      # (its idle time counted from then)
+      t.string :expiry_reminded
+      t.datetime :stale_notified_at
+      t.datetime :stale_disabled_at
+      t.datetime :kept_at
       t.integer :lock_version, null: false, default: 0
       t.jsonb :__vs_data__, null: false, default: {}  # who created / updated it (VueScaffold::Auditable)
       t.timestamps null: false

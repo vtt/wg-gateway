@@ -1,0 +1,3 @@
+<p>Your VPN device <strong><%= @device %></strong> expires on <strong><%= @expires_at.to_date.to_fs(:long) %></strong>. It stops connecting then.</p>
+<p>If you still need it after that, ask a site administrator to extend it (its <em>Expires at</em> on the <a href="<%= @url %>">Devices screen</a>).</p>
+<p style="color: #666; font-size: 90%;">You will get this reminder a week before, and the day before.</p>

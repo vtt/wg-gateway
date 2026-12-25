@@ -45,6 +45,33 @@ class DevicesTest < ScaffoldTestCase
     assert_equal({ columns: { 'mine' => { 'operator' => 'eq', 'value1' => 'yes' } } }, widget[:search])
   end
 
+  test 'Last connected: its latest handshake, stale when idle 90 days, disabled for it; Enable again for its owner, not another user' do
+    @laptop.wireguard_peers.find_by!(node: @hub1).update_columns(last_handshake_at: 2.days.ago)
+    @phone.update_columns(created_at: 100.days.ago)
+    sign_in(@admin, PASSWORD)
+    rows = scaffold(:get, DEVICES).body.dig('_scaffold_', 'items').to_h { [ it['name']['value'], it ] }
+    assert_equal '2 days ago', rows['laptop']['last_connected']['value']
+    assert_equal 'never (stale)', rows['phone']['last_connected']['value']
+
+    @phone.update_columns(enabled: false, stale_disabled_at: Time.current)
+    sign_in(@alice, PASSWORD)
+    assert_includes [ 403, 404 ], scaffold(:post, WireguardConfig.vs_member_path('enable_again', id: @phone.id)).status, 'not hers'
+    sign_in(@bob, PASSWORD)
+    row = scaffold(:get, DEVICES).body.dig('_scaffold_', 'items').first
+    assert_equal 'never (disabled: stale)', row['last_connected']['value']
+    assert row['_actions_']['enable_again'], 'on its menu'
+    assert_equal 200, scaffold(:post, WireguardConfig.vs_member_path('enable_again', id: @phone.id)).status
+    @phone.reload
+    assert @phone.enabled
+    assert_nil @phone.stale_disabled_at
+    assert @phone.kept_at
+    assert_equal 'never', names_and(scaffold(:get, DEVICES), 'last_connected').first, 'idle from now'
+    assert_not scaffold(:get, DEVICES).body.dig('_scaffold_', 'items').first['_actions_']['enable_again'], 'enabled: gone from its menu'
+
+    @phone.update_columns(enabled: false) # (an admin's disabling: not stale)
+    assert_includes [ 403, 404 ], scaffold(:post, WireguardConfig.vs_member_path('enable_again', id: @phone.id)).status, 'an admin disabled it: the admin\'s to undo'
+  end
+
   test 'a user adds a device by its name: theirs, with a tunnel per node' do
     sign_in(@alice, PASSWORD)
     result = scaffold(:post, DEVICES, { name: 'tablet' })
@@ -437,6 +464,11 @@ class DevicesTest < ScaffoldTestCase
   def names(result)
     assert_equal 200, result.status, result.body.inspect
     result.body.dig('_scaffold_', 'items').map { it['name']['value'] }
+  end
+
+  def names_and(result, column)
+    assert_equal 200, result.status, result.body.inspect
+    result.body.dig('_scaffold_', 'items').map { it[column]['value'] }
   end
 
   def owners(result)
