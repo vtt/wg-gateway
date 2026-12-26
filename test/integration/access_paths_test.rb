@@ -44,6 +44,18 @@ class AccessPathsTest < ScaffoldTestCase
     assert_equal [ 'Alice' ], items(_searching_: { columns: { user: { operator: 'contains', value1: 'alic' }, status: { operator: 'eq', value1: 'active' } } }).map { it['user']['value'] }
   end
 
+  test 'sorted by user, then server; the text box searches the free text: users (names, emails), servers, teams, groups; never the status' do
+    sign_in(@admin, PASSWORD)
+    row = ->(it) { "#{it['user']['value']} #{it['server']['value']}" }
+    assert_equal [ 'Alice db', 'Alice web', 'Bob db', 'Bob web', 'Carol nas' ], items(_searching_: { columns: {} }).map(&row)
+    assert_equal [ 'Carol nas' ], items(_searching_: { columns: {}, text: 'nas' }).map(&row), 'a server'
+    assert_equal [ 'Bob db', 'Bob web' ], items(_searching_: { columns: {}, text: 'bob@' }).map(&row), 'a user\'s email'
+    assert_equal [ 'Alice db', 'Alice web' ], items(_searching_: { columns: {}, text: 'alice' }).map(&row), 'a user\'s name'
+    assert_equal [ 'Carol nas' ], items(_searching_: { columns: {}, text: 'home people' }).map(&row), 'a group'
+    assert_equal 4, items(_searching_: { columns: {}, text: 'ops' }).size, 'a team (and its group)'
+    assert_empty items(_searching_: { columns: {}, text: 'not started' }), 'not the status (an enumeration: the advanced search)'
+  end
+
   test 'devices and last connected: the user\'s; a server\'s and a team\'s Reached by open their own active paths' do
     laptop = @alice.wireguard_configs.create!(name: 'laptop')
     Node.create!(name: 'hub1', endpoint: 'hub1.example.org', tunnel_ipv4: '10.10.0.0/24')

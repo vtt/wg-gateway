@@ -50,8 +50,12 @@ class AccessPath < ApplicationRecord
         last_connected: { label: 'Last connected', description: 'The user\'s latest handshake on any device and exit node: access no longer used shows here' }
       },
       includes: %i[user server team group],
-      search: { columns: %i[user server team group status starts_at expires_at], text: [], defaults: { status: { operator: 'eq', value1: 'active' } } },
-      sorting: { server: :asc },
+      # (the text box searches the free text: users' names and emails,
+      # servers, teams and groups; status, an enumeration, and the dates in
+      # the advanced search, which opens from it)
+      search: { columns: %i[user server team group status starts_at expires_at], text: %i[user server team group],
+                defaults: { status: { operator: 'eq', value1: 'active' } } },
+      sorting: { user: :asc, server: :asc },
       actions: { create: false, update: false, delete: false }
     }
   end
