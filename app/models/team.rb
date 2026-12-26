@@ -72,7 +72,7 @@ class Team < ApplicationRecord
       columns: {
         team_servers: { label: 'Servers', description: 'Its servers: a route to the team reaches each' },
         access_routes: { label: 'Access routes' },
-        access_paths: { label: 'Reached by', description: 'The ways users reach its servers now (VPN › Access): each user and server, through each group; the count opens them' }
+        access_paths: { label: 'Reached by', description: 'The ways users reach its servers now (VPN › User access): each user and server, through each group; the count opens them' }
       },
       # (its context menu: a grant of the whole team; a group to read it)
       actions: AddsAccessRoutes::ACTION.merge(

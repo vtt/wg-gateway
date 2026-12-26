@@ -1,7 +1,7 @@
 require 'test_helper'
 require 'csv'
 
-# VPN › Access (AccessPath, the access_paths view): who reaches which server,
+# VPN › User access (AccessPath, the access_paths view): who reaches which server,
 # through which group and team, and what stops a path.
 class AccessPathsTest < ScaffoldTestCase
   PASSWORD = 'Secret-pass-123'

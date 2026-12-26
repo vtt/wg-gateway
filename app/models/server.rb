@@ -115,7 +115,7 @@ class Server < ApplicationRecord
         dns_name: { label: 'DNS name', description: "Short, for VPN names: alex-home is reached as alex-home.#{Rails.application.config.x.vpn.dns_zone} (or alex-home alone) on the devices that use them. Blank: no name" },
         team_servers: { label: 'Teams', description: 'The teams it is in: their routes reach it' },
         wireguard_config: { label: 'Tunnel (behind NAT)' },
-        access_paths: { label: 'Reached by', description: 'The ways users reach it now (VPN › Access): each user, through each group and team; the count opens them' },
+        access_paths: { label: 'Reached by', description: 'The ways users reach it now (VPN › User access): each user, through each group and team; the count opens them' },
         tunnel_status: { label: 'Tunnel up', description: "Behind NAT: its tunnel to each exit node, down when no handshake for #{TUNNEL_DOWN_AFTER.inspect}" }
       },
       # (its context menu: a tunnel for a server behind NAT; the column links
