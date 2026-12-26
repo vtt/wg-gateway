@@ -58,11 +58,12 @@ Rails.application.config.to_prepare do
     # security group ("VPN Team: <team>"), and site admins; a user in no such
     # group has no access, and no Home. Blocks get the user judged: the simulated
     # one while a site admin simulates.
+    # (its tables striped, every other row shaded, as the lists and Usage's)
     config.dashboard do |d|
       signed_in = ->(user) { user.is_a?(VueScaffold::User) }
 
       # (last in the middle, at its full height: no max_height)
-      d.table('My access', id: 'my_access', order: 40, max_height: 'none', if: signed_in, columns: [ 'Server', 'VPN name', 'Teams', 'Addresses' ],
+      d.table('My access', id: 'my_access', order: 40, max_height: 'none', striped: true, if: signed_in, columns: [ 'Server', 'VPN name', 'Teams', 'Addresses' ],
               empty: 'No access yet: an administrator adds you to a group with access') do |user|
         # (its teams: the ones the user's groups reach it through, not every team it's in)
         user = WireguardConfig.acting(user)
@@ -75,11 +76,11 @@ Rails.application.config.to_prepare do
       end
 
       # the top: failures to deal with (replicated jobs', the queue's: app/models/app_status.rb)
-      d.failed_jobs area: :main, order: 10, extra: ->(_user) { AppStatus.queue_failures }
+      d.failed_jobs area: :main, order: 10, striped: true, extra: ->(_user) { AppStatus.queue_failures }
       # the signed-in user's devices, for admins too: the Devices list searched
       # for Mine (WireguardConfig.vs_search_mine), its menu's QR codes, Download all
       d.scaffold 'My devices', model: 'WireguardConfig', id: 'my_devices', order: 15, if: signed_in, search: { mine: 'yes' }
-      d.table('My tunnels', id: 'my_tunnels', order: 20, refresh: 60, if: signed_in,
+      d.table('My tunnels', id: 'my_tunnels', order: 20, refresh: 60, striped: true, if: signed_in,
               columns: [ 'Device', 'Exit node', 'Address', 'Last connected', 'Sent', 'Received', 'Config' ],
               empty: 'No devices yet: add one on the Devices screen') do |user|
         user = WireguardConfig.acting(user)
@@ -97,7 +98,7 @@ Rails.application.config.to_prepare do
       end
 
       # (the middle, above My access)
-      d.table('Exit nodes', id: 'exit_nodes', order: 5, refresh: 30, admin: true,
+      d.table('Exit nodes', id: 'exit_nodes', order: 5, refresh: 30, striped: true, admin: true,
               columns: [ 'Node', 'Endpoint', 'Synced', 'Connected', 'Devices', 'Error' ]) do
         connected = Node.connected_by_kind # (Connected: devices and servers behind NAT; Devices: users' alone)
         Node.order(:name).map do |node|
@@ -119,7 +120,7 @@ Rails.application.config.to_prepare do
       d.replication area: :left, order: 24 # (above Background jobs)
       d.sign_ins area: :left, order: 40
       # each table's size, the biggest first (the gem's, as postgrid's)
-      d.database area: :right, limit: :none # (every table)
+      d.database area: :right, limit: :none, striped: true # (every table)
     end
 
     # The app's own alerts, beside replication's (app/models/vpn_alerts.rb):
