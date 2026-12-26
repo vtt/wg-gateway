@@ -25,6 +25,7 @@ module UsageChart
   HEIGHT = 140 # px, whatever the width
   SLOT = 10     # a day's width in the SVG's units (stretched to fit)
   TOP = 4       # the SVG's units (100 high) above the top gridline
+  LINE = 1.2   # an axis label's line height (em): the label column a line taller than the chart
   GAP = 1.4     # between stacked segments: about 2px at HEIGHT
 
   module_function
@@ -128,14 +129,19 @@ module UsageChart
       y = (100 - scale(value, top)).round(2)
       %(<line x1="0" x2="#{days.size * SLOT}" y1="#{y}" y2="#{y}" stroke="currentColor" stroke-opacity="#{value.zero? ? 0.35 : 0.12}" stroke-width="1" vector-effect="non-scaling-stroke"/>)
     end
-    values = ticks.map do |value|
-      %(<span style="position:absolute;right:0;top:calc(#{(100 - scale(value, top)).round(2)}% - .6em);white-space:nowrap">#{ERB::Util.h(label.call(value.round))}</span>)
+    # the values down its left (top first), in a flex column: the gem's
+    # sanitizer drops positioning (position, top...), so they'd run together
+    # inline ("012"). The column is a line taller than the chart, its labels
+    # spread from top to bottom, and the chart a half line lower: each label's
+    # middle then on its gridline (the top one TOP units down: padding)
+    values = ticks.reverse.map do |value|
+      %(<span style="line-height:#{LINE}em;white-space:nowrap">#{ERB::Util.h(label.call(value.round))}</span>)
     end
     %(<p class="is-size-7 has-text-weight-semibold" style="margin:.25em 0">#{ERB::Util.h(title)}</p>) +
       (legend ? %(<p class="is-size-7" style="margin-bottom:.25em">#{legend}</p>) : '') +
       %(<div style="display:flex;align-items:flex-start;font-size:.75rem">) +
-      %(<div style="position:relative;flex:0 0 4.5em;height:#{HEIGHT}px;opacity:.65">#{values.join}</div>) +
-      %(<div style="flex:1 1 auto;min-width:0;margin-left:6px">) +
+      %(<div style="flex:0 0 4.5em;box-sizing:border-box;height:calc(#{HEIGHT}px + #{LINE}em);padding-top:#{(HEIGHT * TOP / 100.0).round(2)}px;display:flex;flex-direction:column;justify-content:space-between;align-items:flex-end;opacity:.65">#{values.join}</div>) +
+      %(<div style="flex:1 1 auto;min-width:0;margin-left:6px;padding-top:#{LINE / 2.0}em">) +
       %(<svg viewBox="0 0 #{days.size * SLOT} 100" preserveAspectRatio="none" role="img" aria-label="#{ERB::Util.h(title)}" style="display:block;width:100%;height:#{HEIGHT}px">#{lines.join}#{bars}</svg>) +
       x_labels(days) + '</div></div>'
   end

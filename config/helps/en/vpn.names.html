@@ -49,5 +49,5 @@ access: signed_in
 <li>The device must have <strong>VPN names</strong> ticked, and its tunnels a download made since (Home shouldn't say <strong>download again</strong>).</li>
 <li>The server must have a <strong>DNS name</strong>, be enabled, and have a single address (or a tunnel, behind NAT).</li>
 <li>Ask the exit node directly. Connected through <code>helsinki</code> (tunnel address <code>10.102.0.1</code>): <code>nslookup alex-home.vpn 10.102.0.1</code>. An answer there but not otherwise means the device isn't using the node's DNS: download its config again.</li>
-<li>Nothing resolves at all while connected: that node's name service may be down. Connect through another node, and tell an administrator (Home's <strong>Services</strong> shows <strong>DNS (VPN names)</strong> on each node).</li>
+<li>Nothing resolves at all while connected: that node's name service may be down. Connect through another node, and tell an administrator (Home's <strong>Services</strong> shows <strong>DNSMasq</strong> on each node: the VPN names service).</li>
 </ul>

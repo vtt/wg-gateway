@@ -53,5 +53,21 @@ class UsageChartTest < ActiveSupport::TestCase
     assert_no_match '<text', html, 'its text in HTML: never stretched'
     assert_match 'justify-content:flex-end;"><span style="white-space:nowrap">20 Dec</span>', html, 'the last date against the right edge (spilling left, never past it: no scrollbar)'
     assert_match 'margin-top:2px;overflow:hidden', html
+    users_axis = html[/Users connected each day.*?(<div style="flex:0 0 4.5em.*?<\/div>)/m, 1]
+    assert_equal %w[2 1 0], users_axis.scan(%r{>([^<>]+)</span>}).flatten, 'the users axis down its left, top first'
+    assert_match 'justify-content:space-between', users_axis, 'spread down the column (a flex column, not positioned)'
+  end
+
+  # the client sanitizes the widget's HTML (vue_scaffold's sanitize.js) and
+  # drops styles that move things over the page: positioned axis labels ran
+  # together inline ("012")
+  test 'every style survives the gem\'s sanitizer: nothing positioned, no negative margins, no viewport units' do
+    NodeUsage.create!(node: @a, hour: @now.beginning_of_hour - 2.hours, rx_bytes: 3.gigabytes, devices_peak: 1)
+    peer = @alice.wireguard_configs.create!(name: 'laptop').reload.wireguard_peers.find_by!(node: @a)
+    WireguardSession.create!(wireguard_peer: peer, node: @a, label: 'x', started_at: @now - 3.hours, ended_at: @now - 2.hours)
+    dropped = /^\s*position\s*:|margin[\w-]*\s*:.*-|\d\s*(vw|vh|vmin|vmax)\b|^\s*(top|left|right|bottom|inset|z-index)\s*:/i # (sanitize.js's)
+    styles = UsageChart.html(@now).scan(/style="([^"]*)"/).flatten
+    assert_operator styles.size, :>, 10
+    assert_empty styles.flat_map { it.split(';') }.grep(dropped)
   end
 end

@@ -78,7 +78,7 @@ module AppStatus
              unit_row('Replicator', "vue_scaffold #{Gem.loaded_specs['vue_scaffold']&.version}", states[units[:replicator]]),
              unit_row('Redis', run('/usr/bin/redis-server', '-v').split[2].to_s.split('=').last, states[units[:redis]]),
              unit_row('Nginx', run('/usr/sbin/nginx', '-v').split('/').last.to_s.strip, states[units[:nginx]]),
-             unit_row('DNS (VPN names)', run('/usr/sbin/dnsmasq', '--version').lines.first.to_s[/version (\S+)/, 1], states[units[:dns]]),
+             unit_row('DNSMasq', run('/usr/sbin/dnsmasq', '--version').lines.first.to_s[/version (\S+)/, 1], states[units[:dns]]),
              *clusters.map { unit_row('PostgreSQL', postgresql_version, states[it]) } ].compact
     %(<table class="vs-dashboard-values">#{rows.presence&.join || '<tr><td>systemd</td><td>not available here</td></tr>'}</table>)
   end
