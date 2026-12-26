@@ -1,25 +1,23 @@
-# The app's own alerts, beside replication's (the gem's config.alerts: its
-# Alerts page, emailed after its delay, once per cluster): checked by the
-# replicator every poll, so kept to a few queries and one systemctl call.
+# The app's own alerts (the gem's config.alerts, config/initializers/
+# vue_scaffold.rb: Maintenance > Alerts, emailed to the site_email setting
+# after their kind's delay): two checks the replicator runs every minute, so
+# kept to a few queries and one systemctl call.
 #
 # - nat_tunnel_down:<server id>: a server behind NAT whose tunnel has had no
 #   handshake on an exit node for Server::TUNNEL_DOWN_AFTER, having
 #   connected through it before (never: still being set up). From the
-#   handshakes the nodes record, which replicate: every node sees the same,
-#   and one emails it.
+#   handshakes the nodes record, which replicate: the tunnels check, the
+#   cluster's (run on the primary).
 # - service_down:<node>:<what>: this node's own: its WireGuard interface
 #   missing, or its VPN names resolver (the vpn-dns unit, where it's
-#   installed) not running.
+#   installed) not running. With sync_failed, the services check, each
+#   node's own (run on every node).
 # - sync_failed:<node>: this node's sync failing (its Sync error) for
 #   SYNC_FAILING_FOR: its peers and firewall no longer follow the access.
 module VPNAlerts
   module_function
 
   SYNC_FAILING_FOR = 10.minutes
-
-  def current(now = Time.current)
-    tunnels(now).merge(own_node(now))
-  end
 
   def tunnels(now)
     Server.enabled.joins(:wireguard_config).merge(WireguardConfig.enabled)

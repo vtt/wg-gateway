@@ -73,9 +73,20 @@ class VPNAlertsTest < ActiveSupport::TestCase
     assert_equal 'up (2/2)', handler.server_tunnel_status_column(@home.reload, {})[:value]
   end
 
-  test 'registered with the gem, critical' do
-    assert_equal({}, Array(VueScaffold.config.alerts).map { it.call(@now) }.reduce({}, :merge).select { |key, _| key.start_with?('nat_') })
-    assert_includes VueScaffold.config.critical_alerts, 'nat_tunnel_down'
+  test "registered with the gem: the tunnels check the cluster's, the services check each node's; every kind critical" do
+    alerts = VueScaffold.config.alerts
+    assert_equal({ 'tunnels' => 'cluster', 'services' => 'node' }, alerts.checks.transform_values(&:scope))
+    assert_equal [ 60, 60 ], alerts.checks.values.map(&:every)
+    assert_empty alerts.checks['tunnels'].block.call(@now)
+    handshake(@hub1, 1.minute)
+    handshake(@hub2, 30.minutes)
+    assert_equal [ "nat_tunnel_down:#{@home.id}" ], alerts.checks['tunnels'].block.call(@now).keys
+    assert_empty alerts.checks['services'].block.call(@now), 'no VPN_NODE'
+
+    kinds = %w[nat_tunnel_down service_down sync_failed].map { alerts.kind_for(it) }
+    assert_equal %w[critical critical critical], kinds.map(&:level)
+    assert_equal %w[cluster node node], kinds.map(&:scope)
+    assert_nil alerts.to, 'emailed to the site_email setting'
   end
 
   private

@@ -80,7 +80,7 @@ class Server < ApplicationRecord
   end
 
   # the nodes its tunnel is down on, having connected through them before
-  # (the alert: config/initializers/vpn_alerts.rb); never connected: being
+  # (the alert: app/models/vpn_alerts.rb); never connected: being
   # set up, not down
   def tunnel_down_on(now = Time.current) = Array(tunnel_states(now)).select { |_, state| state == :down }.map { |peer, _| peer.node }
 
