@@ -23,6 +23,9 @@ module UsageChart
   LEFT = 56 # (the axis labels)
   BOTTOM = 18
   TOP = 8
+  # the widest a chart grows (a wide screen: the size it has at 1080p, not
+  # stretched taller and its text larger); narrower, it shrinks to fit
+  MAX_WIDTH = 900
 
   module_function
 
@@ -118,7 +121,7 @@ module UsageChart
   def figure(title, body, legend = nil)
     %(<p class="is-size-7 has-text-weight-semibold" style="margin:.25em 0">#{ERB::Util.h(title)}</p>) +
       (legend ? %(<p class="is-size-7" style="margin-bottom:.25em">#{legend}</p>) : '') +
-      %(<svg viewBox="0 0 #{WIDTH} #{HEIGHT}" width="100%" role="img" aria-label="#{ERB::Util.h(title)}" style="display:block;max-width:100%;font-size:10px">#{body}</svg>)
+      %(<svg viewBox="0 0 #{WIDTH} #{HEIGHT}" width="100%" role="img" aria-label="#{ERB::Util.h(title)}" style="display:block;max-width:#{MAX_WIDTH}px;font-size:10px">#{body}</svg>)
   end
 
   # recessive gridlines at 0, half and the top, their values on the left

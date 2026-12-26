@@ -47,5 +47,6 @@ class UsageChartTest < ActiveSupport::TestCase
     assert_match '<td>Sat 21 Nov</td>', html, '30 days: from 21 Nov'
     assert_no_match 'Fri 20 Nov', html
     assert_no_match(/<script|onload|onclick/i, html)
+    assert_equal 2, html.scan('max-width:900px').size, 'each chart at most 900px wide'
   end
 end
