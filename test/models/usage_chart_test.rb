@@ -51,5 +51,7 @@ class UsageChartTest < ActiveSupport::TestCase
     assert_no_match 'class="table', html, 'not Bulma\'s (its own white background)'
     assert_equal 2, html.scan('preserveAspectRatio="none"').size, 'each chart stretched to the width (wider bars on a wider screen), its height fixed'
     assert_no_match '<text', html, 'its text in HTML: never stretched'
+    assert_match 'justify-content:flex-end;"><span style="white-space:nowrap">20 Dec</span>', html, 'the last date against the right edge (spilling left, never past it: no scrollbar)'
+    assert_match 'margin-top:2px;overflow:hidden', html
   end
 end

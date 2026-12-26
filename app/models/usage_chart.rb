@@ -140,14 +140,18 @@ module UsageChart
       x_labels(days) + '</div></div>'
   end
 
-  # a date under every 7th bar (the last one's always), each under its bar
+  # a date under every 7th bar (the last one's always), each under its bar.
+  # A day's slot is narrower than its date: text wider than its box spills
+  # to the right whatever its text-align (the last date past the widget's
+  # edge: a scrollbar), so each is a flex item instead, centred (spilling
+  # evenly both sides), the last one's against the right edge (spilling left)
   def x_labels(days)
     cells = days.each_with_index.map do |day, i|
       shown = (days.size - 1 - i) % 7 == 0
       last = i == days.size - 1
-      %(<span style="flex:1 1 0;min-width:0;text-align:#{last ? 'right' : 'center'};white-space:nowrap;#{'visibility:hidden' unless shown}">#{day.strftime('%-d %b')}</span>)
+      %(<span style="flex:1 1 0;min-width:0;display:flex;justify-content:#{last ? 'flex-end' : 'center'};#{'visibility:hidden' unless shown}"><span style="white-space:nowrap">#{day.strftime('%-d %b')}</span></span>)
     end
-    %(<div style="display:flex;opacity:.65;margin-top:2px">#{cells.join}</div>)
+    %(<div style="display:flex;opacity:.65;margin-top:2px;overflow:hidden">#{cells.join}</div>) # (a spill never past its edges)
   end
 
   # a bar (square: stretched with the chart, a rounded corner wouldn't stay
