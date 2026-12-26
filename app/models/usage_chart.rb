@@ -1,5 +1,9 @@
 # Home's Usage (admins): the last DAYS days, as two bar charts in plain
-# SVG (an html widget: the gem's sanitizer keeps SVG, drops scripts):
+# SVG (an html widget: the gem's sanitizer keeps SVG, drops scripts). As
+# postgrid's Mail by the hour: the SVG holds the bars and gridlines alone,
+# stretched to the widget's width at a fixed height (preserveAspectRatio
+# none: wider bars on a wider screen, never taller), its text around it in
+# HTML (the axes, the legend: never stretched):
 #
 # - Users connected: each day, the users with a device connected at some
 #   point that day (their connections, WireguardSession: devices deleted
@@ -18,14 +22,10 @@ module UsageChart
   # first eight slots, adjacent pairs colourblind-safe)
   SERIES = %w[#257de0 #f47230 #00b894 #f2a600 #ee7fac #008a17 #6a4ce2 #ec4647].freeze
   OTHER = '#8c8c8c'
-  WIDTH = 640
-  HEIGHT = 150
-  LEFT = 56 # (the axis labels)
-  BOTTOM = 18
-  TOP = 8
-  # the widest a chart grows (a wide screen: the size it has at 1080p, not
-  # stretched taller and its text larger); narrower, it shrinks to fit
-  MAX_WIDTH = 900
+  HEIGHT = 140 # px, whatever the width
+  SLOT = 10     # a day's width in the SVG's units (stretched to fit)
+  TOP = 4       # the SVG's units (100 high) above the top gridline
+  GAP = 1.4     # between stacked segments: about 2px at HEIGHT
 
   module_function
 
@@ -35,7 +35,7 @@ module UsageChart
     usage = traffic_by_day(days, nodes)
     users = users_by_day(days, now)
     peaks = peaks_by_day(days)
-    return '<p class="has-text-grey">No usage recorded yet: each exit node writes its hours as they end.</p>' if usage.values.all? { it.values.sum.zero? } && users.values.all?(&:zero?)
+    return '<p style="opacity:.7">No usage recorded yet: each exit node writes its hours as they end.</p>' if usage.values.all? { it.values.sum.zero? } && users.values.all?(&:zero?)
 
     [ users_chart(days, users, peaks), traffic_chart(days, nodes, usage), table(days, nodes, usage, users, peaks) ].join
   end
@@ -74,12 +74,12 @@ module UsageChart
     top = [ nice(users.values.max), 2 ].max # (whole numbers: half of it one too)
     bars = days.each_with_index.map do |day, i|
       count = users[day]
-      x, w = slot(i, days.size)
+      x, w = slot(i)
       h = scale(count, top)
       tip = "#{day.strftime('%a %-d %b')}: #{count} #{'user'.pluralize(count)} connected, at most #{peaks[day]} #{'device'.pluralize(peaks[day])} at once"
-      bar(x, w, base_y - h, h, SERIES[0], tip, round: true)
+      bar(x, w, 100 - h, h, SERIES[0], tip)
     end
-    figure('Users connected each day', axis(top, &:to_s) + bars.join + x_labels(days))
+    figure('Users connected each day', days, top, bars.join, &:to_s)
   end
 
   def traffic_chart(days, nodes, usage)
@@ -87,20 +87,19 @@ module UsageChart
 
     top = nice_bytes(usage.values.map { it.values.sum }.max)
     bars = days.each_with_index.map do |day, i|
-      x, w = slot(i, days.size)
-      y = base_y
-      shown = nodes.select { usage[day][it.id].positive? }
-      shown.each_with_index.map do |node, k|
+      x, w = slot(i)
+      y = 100
+      nodes.select { usage[day][it.id].positive? }.each_with_index.map do |node, k|
         bytes = usage[day][node.id]
         h = scale(bytes, top)
         y -= h
-        gap = k.zero? ? 0 : 1 # (a 2px surface gap between segments: 1px off each)
+        gap = k.zero? ? 0 : GAP # (a surface gap between segments)
         tip = "#{node.name}, #{day.strftime('%a %-d %b')}: #{size(bytes)}"
-        bar(x, w, y, [ h - gap, 0.5 ].max, color(nodes, node), tip, round: k == shown.size - 1)
+        bar(x, w, y, [ h - gap, 0.4 ].max, color(nodes, node), tip)
       end.join
     end
     legend = nodes.map { |node| %(<span style="margin-right:1em;white-space:nowrap"><span style="display:inline-block;width:10px;height:10px;border-radius:2px;background:#{color(nodes, node)};margin-right:4px"></span>#{ERB::Util.h(node.name)}</span>) }.join
-    figure('Traffic through each exit node, each day', axis(top) { size(it) } + bars.join + x_labels(days), legend)
+    figure('Traffic through each exit node, each day', days, top, bars.join, legend) { size(it) }
   end
 
   def table(days, nodes, usage, users, peaks)
@@ -109,57 +108,59 @@ module UsageChart
       cells = [ day.strftime('%a %-d %b'), users[day], peaks[day], *nodes.map { size(usage[day][it.id]) }, size(usage[day].values.sum) ]
       "<tr>#{cells.map { "<td>#{ERB::Util.h(it)}</td>" }.join}</tr>"
     end
-    %(<details style="margin-top:.5em"><summary class="has-text-grey">Table</summary><div class="table-container"><table class="table is-narrow is-fullwidth is-size-7"><thead><tr>#{head}</tr></thead><tbody>#{rows.join}</tbody></table></div></details>)
+    # (the gem's dashboard table, as the other widgets': the theme's text and
+    # row shade, no background of its own, Bulma's .table's white)
+    %(<details style="margin-top:.5em"><summary style="opacity:.7;cursor:pointer">Table</summary><div style="overflow-x:auto"><table class="vs-dashboard-table vs-dashboard-striped vs-dashboard-numeric"><thead><tr>#{head}</tr></thead><tbody>#{rows.join}</tbody></table></div></details>)
   end
 
   # a chart with nothing to draw: its title and why, not empty axes
   def empty(title, message)
     %(<p class="is-size-7 has-text-weight-semibold" style="margin:.25em 0">#{ERB::Util.h(title)}</p>) +
-      %(<p class="is-size-7 has-text-grey" style="margin-bottom:.75em">#{ERB::Util.h(message)}</p>)
+      %(<p class="is-size-7" style="opacity:.7;margin-bottom:.75em">#{ERB::Util.h(message)}</p>)
   end
 
-  def figure(title, body, legend = nil)
+  # a chart: its title, legend, the axis values on the left (HTML), the
+  # bars and gridlines (SVG, stretched to the width at HEIGHT), the dates
+  # under them (HTML)
+  def figure(title, days, top, bars, legend = nil, &label)
+    ticks = [ 0, top / 2.0, top ]
+    lines = ticks.map do |value|
+      y = (100 - scale(value, top)).round(2)
+      %(<line x1="0" x2="#{days.size * SLOT}" y1="#{y}" y2="#{y}" stroke="currentColor" stroke-opacity="#{value.zero? ? 0.35 : 0.12}" stroke-width="1" vector-effect="non-scaling-stroke"/>)
+    end
+    values = ticks.map do |value|
+      %(<span style="position:absolute;right:0;top:calc(#{(100 - scale(value, top)).round(2)}% - .6em);white-space:nowrap">#{ERB::Util.h(label.call(value.round))}</span>)
+    end
     %(<p class="is-size-7 has-text-weight-semibold" style="margin:.25em 0">#{ERB::Util.h(title)}</p>) +
       (legend ? %(<p class="is-size-7" style="margin-bottom:.25em">#{legend}</p>) : '') +
-      %(<svg viewBox="0 0 #{WIDTH} #{HEIGHT}" width="100%" role="img" aria-label="#{ERB::Util.h(title)}" style="display:block;max-width:#{MAX_WIDTH}px;font-size:10px">#{body}</svg>)
+      %(<div style="display:flex;align-items:flex-start;font-size:.75rem">) +
+      %(<div style="position:relative;flex:0 0 4.5em;height:#{HEIGHT}px;opacity:.65">#{values.join}</div>) +
+      %(<div style="flex:1 1 auto;min-width:0;margin-left:6px">) +
+      %(<svg viewBox="0 0 #{days.size * SLOT} 100" preserveAspectRatio="none" role="img" aria-label="#{ERB::Util.h(title)}" style="display:block;width:100%;height:#{HEIGHT}px">#{lines.join}#{bars}</svg>) +
+      x_labels(days) + '</div></div>'
   end
 
-  # recessive gridlines at 0, half and the top, their values on the left
-  def axis(top)
-    [ 0, top / 2.0, top ].map do |value|
-      y = base_y - scale(value, top)
-      %(<line x1="#{LEFT}" x2="#{WIDTH}" y1="#{y.round(1)}" y2="#{y.round(1)}" stroke="currentColor" stroke-opacity="#{value.zero? ? 0.35 : 0.12}" stroke-width="1"/>) +
-        %(<text x="#{LEFT - 6}" y="#{(y + 3).round(1)}" text-anchor="end" fill="currentColor" fill-opacity="0.65">#{ERB::Util.h(yield(value.round))}</text>)
-    end.join
-  end
-
-  # a date under every 7th bar (the last one's always: ending at its bar's end)
+  # a date under every 7th bar (the last one's always), each under its bar
   def x_labels(days)
-    days.each_with_index.filter_map do |day, i|
-      next unless (days.size - 1 - i) % 7 == 0
-
-      x, w = slot(i, days.size)
+    cells = days.each_with_index.map do |day, i|
+      shown = (days.size - 1 - i) % 7 == 0
       last = i == days.size - 1
-      %(<text x="#{(last ? x + w : x + w / 2).round(1)}" y="#{HEIGHT - 4}" text-anchor="#{last ? 'end' : 'middle'}" fill="currentColor" fill-opacity="0.65">#{day.strftime('%-d %b')}</text>)
-    end.join
+      %(<span style="flex:1 1 0;min-width:0;text-align:#{last ? 'right' : 'center'};white-space:nowrap;#{'visibility:hidden' unless shown}">#{day.strftime('%-d %b')}</span>)
+    end
+    %(<div style="display:flex;opacity:.65;margin-top:2px">#{cells.join}</div>)
   end
 
-  # a bar: its top corners rounded (4px, the data end) when it's the top
-  # one, a hit area the whole column high for its tooltip
-  def bar(x, w, y, h, fill, tip, round:)
-    r = round ? [ 4, w / 2, h ].min : 0
-    path = "M#{x.round(1)},#{(y + h).round(1)} V#{(y + r).round(1)} Q#{x.round(1)},#{y.round(1)} #{(x + r).round(1)},#{y.round(1)} " \
-           "H#{(x + w - r).round(1)} Q#{(x + w).round(1)},#{y.round(1)} #{(x + w).round(1)},#{(y + r).round(1)} V#{(y + h).round(1)} Z"
-    %(<g><title>#{ERB::Util.h(tip)}</title><path d="#{path}" fill="#{fill}"/></g>)
+  # a bar (square: stretched with the chart, a rounded corner wouldn't stay
+  # round), its tooltip its numbers
+  def bar(x, w, y, h, fill, tip)
+    %(<rect x="#{x.round(2)}" y="#{y.round(2)}" width="#{w.round(2)}" height="#{h.round(2)}" fill="#{fill}"><title>#{ERB::Util.h(tip)}</title></rect>)
   end
 
-  def slot(i, count)
-    step = (WIDTH - LEFT).to_f / count
-    [ LEFT + i * step + step * 0.15, step * 0.7 ]
-  end
+  # a day's bar: 70% of its slot, centred
+  def slot(i) = [ i * SLOT + SLOT * 0.15, SLOT * 0.7 ]
 
-  def base_y = HEIGHT - BOTTOM
-  def scale(value, top) = top.to_f.zero? ? 0 : value.to_f / top * (base_y - TOP)
+  # a value's height in the SVG's units (100 high, TOP of it above the top value)
+  def scale(value, top) = top.to_f.zero? ? 0 : value.to_f / top * (100 - TOP)
 
   # the axis top: the largest value rounded up to 1, 2 or 5 times a power of ten
   def nice(value)

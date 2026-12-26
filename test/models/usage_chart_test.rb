@@ -47,6 +47,9 @@ class UsageChartTest < ActiveSupport::TestCase
     assert_match '<td>Sat 21 Nov</td>', html, '30 days: from 21 Nov'
     assert_no_match 'Fri 20 Nov', html
     assert_no_match(/<script|onload|onclick/i, html)
-    assert_equal 2, html.scan('max-width:900px').size, 'each chart at most 900px wide'
+    assert_match '<table class="vs-dashboard-table vs-dashboard-striped', html, 'the gem\'s dashboard table: the theme\'s colours'
+    assert_no_match 'class="table', html, 'not Bulma\'s (its own white background)'
+    assert_equal 2, html.scan('preserveAspectRatio="none"').size, 'each chart stretched to the width (wider bars on a wider screen), its height fixed'
+    assert_no_match '<text', html, 'its text in HTML: never stretched'
   end
 end
