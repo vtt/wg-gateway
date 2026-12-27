@@ -73,19 +73,70 @@ class VPNAlertsTest < ActiveSupport::TestCase
     assert_equal 'up (2/2)', handler.server_tunnel_status_column(@home.reload, {})[:value]
   end
 
-  test "registered with the gem: the tunnels check the cluster's, the services check each node's; every kind critical" do
+  test 'a Monitor: ping or a TCP port, on a server with an address of its own (one host); the port only for TCP' do
+    web = Server.new(name: 'web', ipv4: '203.0.113.5', monitor: 'tcp')
+    assert_not web.valid?
+    assert_equal [ 'Monitor port is needed to check a TCP port' ], web.errors.full_messages
+    web.monitor_port = 70_000
+    assert_not web.valid?
+    web.monitor_port = 22
+    assert web.save
+    web.update!(monitor: 'ping')
+    assert_nil web.monitor_port
+    web.update!(monitor: '')
+    assert_nil web.reload.monitor
+
+    @home.monitor = 'ping'
+    assert_not @home.valid?
+    assert_match(/needs an address of its own/, @home.errors.full_messages.first)
+    lan = Server.new(name: 'lan', ipv4: '10.9.0.0/24', monitor: 'ping')
+    assert_not lan.valid?
+    assert_match(/a single address, not a network/, lan.errors.full_messages.first)
+  end
+
+  test "reachability: a monitored server not answering this node twice in a row, the alert naming it; ICMP refused: the one alert" do
+    web = Server.create!(name: 'web', ipv4: '203.0.113.5', ipv6: '2001:db8::5', monitor: 'ping')
+    ssh = Server.create!(name: 'ssh', ipv4: '203.0.113.6', monitor: 'tcp', monitor_port: 22)
+    Server.create!(name: 'quiet', ipv4: '203.0.113.7') # (no Monitor: not probed)
+    @hub1.update!(ipv4: '198.51.100.1')
+    misses = Hash.new(0)
+    answers = [ [ '203.0.113.5', nil ] ]
+    probed = []
+    with_node('hub1', interface: true, unit: nil) do
+      with_probe(->(probes) { probed << probes.sort; Set.new(answers) }) do
+        assert_empty VPNAlerts.reachability(@now, misses:)
+        assert_equal [ [ [ '203.0.113.5', nil ], [ '203.0.113.6', 22 ] ] ], probed, 'IPv4 alone: hub1 has no IPv6'
+        alerts = VPNAlerts.reachability(@now, misses:)
+        assert_equal [ "server_unreachable:#{ssh.id}:hub1" ], alerts.keys
+        assert_equal "Server ssh (203.0.113.6) doesn't answer on TCP port 22 from exit node hub1: users connected through it can't reach it. " \
+                     "Check the server is on, and that its firewall allows 198.51.100.1 (hub1's address)", alerts.values.first
+
+        answers = [ [ '203.0.113.6', 22 ] ]
+        assert_empty VPNAlerts.reachability(@now, misses:), 'ssh answers again; web missed once'
+        assert_equal [ "server_unreachable:#{web.id}:hub1" ], VPNAlerts.reachability(@now, misses:).keys
+        assert_match(/\AServer web \(203.0.113.5\) doesn't answer ping from exit node hub1/, VPNAlerts.reachability(@now, misses:).values.first)
+      end
+      with_probe(->(_) { raise ServerProbe::NotPermitted, 'no' }) do
+        assert_equal [ 'service_down:hub1:ping' ], VPNAlerts.reachability(@now, misses:).keys
+      end
+    end
+  end
+
+  test "registered with the gem: the tunnels check the cluster's, the services and reachability checks each node's; every kind critical" do
     alerts = VueScaffold.config.alerts
-    assert_equal({ 'tunnels' => 'cluster', 'services' => 'node' }, alerts.checks.transform_values(&:scope))
-    assert_equal [ 60, 60 ], alerts.checks.values.map(&:every)
+    assert_equal({ 'tunnels' => 'cluster', 'services' => 'node', 'reachability' => 'node' }, alerts.checks.transform_values(&:scope))
+    assert_equal [ 60, 60, 60 ], alerts.checks.values.map(&:every)
     assert_empty alerts.checks['tunnels'].block.call(@now)
     handshake(@hub1, 1.minute)
     handshake(@hub2, 30.minutes)
     assert_equal [ "nat_tunnel_down:#{@home.id}" ], alerts.checks['tunnels'].block.call(@now).keys
     assert_empty alerts.checks['services'].block.call(@now), 'no VPN_NODE'
+    assert_empty alerts.checks['reachability'].block.call(@now), 'no VPN_NODE'
 
-    kinds = %w[nat_tunnel_down service_down sync_failed].map { alerts.kind_for(it) }
-    assert_equal %w[critical critical critical], kinds.map(&:level)
-    assert_equal %w[cluster node node], kinds.map(&:scope)
+    kinds = %w[nat_tunnel_down service_down sync_failed server_unreachable].map { alerts.kind_for(it) }
+    assert_equal %w[critical critical critical critical], kinds.map(&:level)
+    assert_equal %w[cluster node node node], kinds.map(&:scope)
+    assert_equal 600, kinds.last.delay.to_i
     assert_nil alerts.to, 'emailed to the site_email setting'
   end
 
@@ -94,6 +145,14 @@ class VPNAlertsTest < ActiveSupport::TestCase
   def handshake(node, ago) = @home.wireguard_config.wireguard_peers.find_by!(node:).update_columns(last_handshake_at: @now - ago)
 
   def states = Array(@home.reload.tunnel_states(@now)).map { |peer, state| [ peer.node.name, state ] }
+
+  def with_probe(probe)
+    real = ServerProbe.method(:answered)
+    ServerProbe.define_singleton_method(:answered) { |probes, **| probe.call(probes) }
+    yield
+  ensure
+    ServerProbe.define_singleton_method(:answered, real)
+  end
 
   def with_node(name, interface:, unit:)
     old = ENV['VPN_NODE']

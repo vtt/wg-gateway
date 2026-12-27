@@ -19,6 +19,18 @@ namespace :vpn do
     end
   end
 
+  desc "The monthly access review (AccessReview) as it would be emailed now, printed; SEND=1 emails it to site_email now"
+  task access_review: :environment do
+    if ENV['SEND'] == '1'
+      abort 'No site_email setting: set it on the Configurations screen' unless VueScaffold.site_admin_email
+      AccessMailer.review.deliver_now
+      puts 'Sent to the site_email setting'
+    else
+      mail = AccessMailer.review(Time.current, to: VueScaffold.site_admin_email || '(no site_email setting: not sent)')
+      puts "To: #{mail[:to]}", "Subject: #{mail.subject}", '', mail.text_part.body.decoded
+    end
+  end
+
   namespace :import do
     desc 'Import a Pritunl mongodump (PritunlImport): DUMP=its folder of .bson files (tmp/pritunl by default); a dry run unless APPLY=1'
     task pritunl: :environment do

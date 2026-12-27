@@ -26,6 +26,16 @@ target: AccessPath
 <li><strong>Route expires</strong>: grants ending soon.</li>
 </ul>
 <p><strong>Download CSV</strong> on the list's menu gives the list as a spreadsheet, as it stands: its search and sort, every page, the columns you see. Use it for an access review, or to keep a record of one.</p>
+
+<h3>The monthly access review</h3>
+<p>On the 1st of each month, the site's address (the <code>site_email</code> setting on the Configurations screen) is emailed what to look at:</p>
+<ul>
+<li><strong>Users with access who haven't connected</strong> for 60 days, or never: when they last connected, their devices, and the groups that give them access (take them out of a group to end it).</li>
+<li><strong>Access routes nobody used</strong>: none of the users a route gives access to connected in that time.</li>
+<li><strong>Access routes expiring within a month</strong>: extend them if the access is still needed.</li>
+<li><strong>Servers nobody can reach</strong>: enabled, but in no team an active route grants.</li>
+</ul>
+<p>Access given in the last 60 days (a membership or a route made, or a route started, since) isn't listed yet. The VPN doesn't record which servers a connection went to, so "used" means connected, through any exit node. The days are the <code>vpn_access_review_days</code> setting (0: no review email); with no <code>site_email</code> set, nothing is sent.</p>
 <p>A server's, a team's and a group's <strong>Reached by</strong> count (on their lists) opens their own active rows.</p>
 
 <h3>Who sees it</h3>

@@ -14,10 +14,16 @@
 #   node's own (run on every node).
 # - sync_failed:<node>: this node's sync failing (its Sync error) for
 #   SYNC_FAILING_FOR: its peers and firewall no longer follow the access.
+# - server_unreachable:<server id>:<node>: a server with a Monitor (ping, or
+#   a TCP port) not answering this node MISSES checks in a row (one lost
+#   isn't down): the reachability check, each node's own, so one node's
+#   path (its firewall, its routes) shows apart from the server being down
+#   (every node's alert). ServerProbe does the probing, all at once.
 module VPNAlerts
   module_function
 
   SYNC_FAILING_FOR = 10.minutes
+  MISSES = 2
 
   def tunnels(now)
     Server.enabled.joins(:wireguard_config).merge(WireguardConfig.enabled)
@@ -53,6 +59,30 @@ module VPNAlerts
                                            'Its tunnels and firewall no longer follow changes to access'
     end
     alerts
+  end
+
+  # the servers this node monitors that didn't answer it MISSES times in a
+  # row (counted in this process: the replicator's, which runs the checks);
+  # its ICMP sockets refused: the one alert saying so
+  def reachability(now, misses: @misses ||= Hash.new(0))
+    node = Node.local or return {}
+    return {} unless node.enabled
+
+    servers = Server.enabled.where.not(monitor: nil).order(:name).to_h { [ it, it.monitor_probes(node) ] }.reject { |_, probes| probes.empty? }
+    answered = servers.empty? ? Set.new : ServerProbe.answered(servers.values.flatten(1))
+    misses.slice!(*servers.keys.map(&:id))
+    servers.each_with_object({}) do |(server, probes), alerts|
+      next misses.delete(server.id) if probes.any? { answered.include?(it) }
+      next if (misses[server.id] += 1) < MISSES
+
+      alerts["server_unreachable:#{server.id}:#{node.name}"] =
+        "Server #{server.name} (#{probes.map(&:first).join(', ')}) doesn't answer #{server.monitor_tcp? ? "on TCP port #{server.monitor_port}" : 'ping'} " \
+        "from exit node #{node.name}: users connected through it can't reach it. Check the server is on, " \
+        "and that its firewall allows #{[ node.ipv4, node.ipv6 ].compact.join(' and ')} (#{node.name}'s address)"
+    end
+  rescue ServerProbe::NotPermitted => e
+    { "service_down:#{node.name}:ping" => "Exit node #{node.name} can't ping (#{e.message}): its servers' Monitor checks don't run. " \
+                                        'Deploying sets it (vpn:ping: net.ipv4.ping_group_range in /etc/sysctl.d)' }
   end
 
   # a systemd unit's ActiveState; nil where it isn't installed (development)

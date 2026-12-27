@@ -48,12 +48,34 @@ class Server < ApplicationRecord
   DNS_NAME = /\A[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)*\z/
   normalizes :dns_name, with: ->(value) { value.strip.downcase.delete_suffix('.').presence }
 
+  # how each exit node checks it answers (VPNAlerts.reachability: an alert
+  # when it doesn't, from that node): a ping, or a TCP connect to its
+  # monitor_port; blank: not checked. Its own address only (behind NAT: the
+  # tunnel's handshakes tell instead)
+  enum :monitor, { ping: 'ping', tcp: 'tcp' }, prefix: true, validate: { allow_nil: true }
+  normalizes :monitor, with: ->(value) { value.presence }
+  before_validation { self.monitor_port = nil unless monitor_tcp? }
+
   validates :name, presence: true, uniqueness: true
+  validates :monitor_port, presence: { message: 'is needed to check a TCP port' }, numericality: { only_integer: true, in: 1..65_535, allow_nil: true }, if: :monitor_tcp?
+  validate :monitor_address, if: :monitor
   validates :dns_name, format: { with: DNS_NAME, message: 'is lowercase letters, digits and hyphens (dots between parts), each part at most 63, not starting or ending with a hyphen' },
                        length: { maximum: 200 }, uniqueness: true, allow_nil: true
   validate :address_families
 
   def to_label = name
+
+  # what a node checks: [ address, port (nil: a ping) ] for each of its own
+  # addresses in a family the node has (its public ipv4 / ipv6); none when
+  # not monitored, or the node can't (an IPv6 server, a node without IPv6)
+  def monitor_probes(node)
+    return [] unless monitor && enabled
+
+    [ ([ ipv4 ] if node.ipv4), ([ ipv6 ] if node.ipv6) ].flatten.compact.select { it.prefix == (it.ipv4? ? 32 : 128) }
+                                                       .map { [ it.to_s, monitor_port ] }
+  end
+
+  def monitor_label = monitor_tcp? ? "TCP port #{monitor_port}" : monitor_ping? ? 'ping' : nil
 
   # a tunnel behind NAT down on a node: no handshake for this long (the
   # server's keepalive renews it every 2 minutes; the nodes record it every
@@ -109,9 +131,13 @@ class Server < ApplicationRecord
         { name: 'vpn', label: 'VPN', icon: 'fa-network-wired', order: 100 }, # (site admins, and the groups granted these models)
         { name: 'vpn.servers', parent: 'vpn', label: 'Servers', icon: 'fa-server', order: 10 }
       ],
-      list: { columns: %i[name team_servers enabled ipv4 ipv6 dns_name description wireguard_config tunnel_status access_paths] },
-      create: { columns: %i[name description enabled ipv4 ipv6 dns_name] },
+      list: { columns: %i[name team_servers enabled ipv4 ipv6 dns_name description wireguard_config tunnel_status monitor access_paths] },
+      create: { columns: %i[name description enabled ipv4 ipv6 dns_name monitor monitor_port] },
       columns: {
+        monitor: { label: 'Monitor', description: 'Each exit node checks it answers, every minute: a ping, or a TCP connect to the port below. ' \
+                                                  'An alert (Maintenance › Alerts) when it stops answering a node. Blank: not checked',
+                   options: { select: { 'ping' => 'Ping', 'tcp' => 'TCP port' } } },
+        monitor_port: { label: 'Monitor port', description: 'TCP only: a port it accepts connections on from the exit nodes (22, 443)' },
         dns_name: { label: 'DNS name', description: "Short, for VPN names: alex-home is reached as alex-home.#{Rails.application.config.x.vpn.dns_zone} (or alex-home alone) on the devices that use them. Blank: no name" },
         team_servers: { label: 'Teams', description: 'The teams it is in: their routes reach it' },
         wireguard_config: { label: 'Tunnel (behind NAT)' },
@@ -372,6 +398,15 @@ class Server < ApplicationRecord
   end
 
   private
+
+  def monitor_address
+    addresses = [ ipv4, ipv6 ].compact
+    if addresses.empty?
+      errors.add(:monitor, 'needs an address of its own (behind NAT, its tunnel shows whether it is up)')
+    elsif addresses.none? { it.prefix == (it.ipv4? ? 32 : 128) }
+      errors.add(:monitor, 'needs a single address, not a network')
+    end
+  end
 
   def address_families
     errors.add(:ipv4, :invalid) if ipv4 && !ipv4.ipv4?

@@ -75,6 +75,8 @@ class CreateVPNSchema < ActiveRecord::Migration[8.1]
       t.inet :ipv4 # the addresses the nodes reach it at; none behind NAT (its tunnel addresses then)
       t.inet :ipv6
       t.string :dns_name # its name in the nodes' resolver (VPN names: <dns_name>.<zone>); none: not named
+      t.string :monitor # how each exit node checks it answers (VPNAlerts.reachability): ping, or tcp (a connect to monitor_port); none: not checked
+      t.integer :monitor_port
       t.integer :lock_version, null: false, default: 0
       t.jsonb :__vs_data__, null: false, default: {} # who created / updated it (VueScaffold::Auditable)
       t.timestamps null: false
@@ -82,6 +84,8 @@ class CreateVPNSchema < ActiveRecord::Migration[8.1]
       t.check_constraint "dns_name IS NULL OR dns_name ~ '^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)*$'", name: 'servers_dns_name_format'
       t.check_constraint 'ipv4 IS NULL OR family(ipv4) = 4', name: 'servers_ipv4_family'
       t.check_constraint 'ipv6 IS NULL OR family(ipv6) = 6', name: 'servers_ipv6_family'
+      t.check_constraint "monitor IS NULL OR monitor IN ('ping', 'tcp')", name: 'servers_monitor_kind'
+      t.check_constraint "(monitor IS NOT DISTINCT FROM 'tcp') = (monitor_port IS NOT NULL) AND (monitor_port IS NULL OR monitor_port BETWEEN 1 AND 65535)", name: 'servers_monitor_port'
     end
     add_index :servers, :name, unique: true
     add_index :servers, :dns_name, unique: true # (one server a name: NULLs apart)

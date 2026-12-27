@@ -129,14 +129,18 @@ Rails.application.config.to_prepare do
     # The app's own alerts (app/models/vpn_alerts.rb; the gem's
     # Maintenance > Alerts, emailed to the site_email setting): a server
     # behind NAT's tunnel down, from the replicated handshakes (the
-    # cluster's: checked on the primary), and each node's own services or
-    # sync (checked on every node). Replication's own alerts stay apart,
-    # emailed as config/replication.yml says.
+    # cluster's: checked on the primary), each node's own services or sync,
+    # and the monitored servers it can't reach (checked on every node).
+    # Replication's own alerts stay apart, emailed as config/replication.yml
+    # says.
     config.alerts.kind :nat_tunnel_down, level: :critical
     config.alerts.kind :service_down, level: :critical, scope: :node
     config.alerts.kind :sync_failed, level: :critical, scope: :node
     config.alerts.check(:tunnels, every: 1.minute) { |now| VPNAlerts.tunnels(now) }
     config.alerts.check(:services, every: 1.minute, scope: :node) { |now| VPNAlerts.own_node(now) }
+    # servers with a Monitor not answering an exit node (each node checks its own way to them)
+    config.alerts.kind :server_unreachable, level: :critical, scope: :node, delay: 10.minutes
+    config.alerts.check(:reachability, every: 1.minute, scope: :node) { |now| VPNAlerts.reachability(now) }
 
     # `User` as a short name for VueScaffold::User in the app's code
     # (associations still say class_name: 'VueScaffold::User'); see the

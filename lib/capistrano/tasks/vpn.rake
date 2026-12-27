@@ -14,6 +14,8 @@ require 'json'
 #                 and its route helper, /usr/local/sbin/vpn-routes
 #   vpn:app_role_mesh  the app's own role allowed from the mesh (pg_hba.conf):
 #                 on_primary signs in to the primary's database as the app
+#   vpn:ping      the app's group may ping (net.ipv4.ping_group_range):
+#                 servers' Monitor checks (ServerProbe's ICMP sockets)
 #
 # (The replication role, vpn_peer: vue_scaffold's tasks, :vs_replication_role
 # read from config/initializers/vue_scaffold.rb.)
@@ -170,6 +172,24 @@ namespace :vpn do
       sudo "printf '%s\\n' #{Shellwords.escape("# the app's role, from the WireGuard mesh only: on_primary (cap #{fetch :stage} vpn:app_role_mesh)")} #{Shellwords.escape(line)} >> #{hba}"
       execute :psql, 'postgres', '-XAtqc', Shellwords.escape('SELECT pg_reload_conf()')
       info "#{VueScaffold::CapistranoNodes.name(host)}: #{line}"
+    end
+  end
+
+  # The deploy user's group may open ICMP datagram sockets (ServerProbe:
+  # each node pings the servers with a Monitor, unprivileged): its sysctl,
+  # each node's own network namespace's (a container's root sets it too);
+  # written once, nothing asked when it's already so
+  desc "The app's group may ping (net.ipv4.ping_group_range): servers' Monitor checks"
+  task :ping do
+    on roles(:app) do |server|
+      gid = capture(:id, '-g').strip.to_i
+      low, high = capture(:cat, '/proc/sys/net/ipv4/ping_group_range').split.map(&:to_i)
+      next if gid.between?(low, high)
+
+      conf = "# the app's group pings the servers it monitors (cap #{fetch :stage} vpn:ping)\nnet.ipv4.ping_group_range = #{gid} #{gid}\n"
+      root_file!('/etc/sysctl.d/91-vpn-ping.conf', conf)
+      sudo 'sysctl -q -p /etc/sysctl.d/91-vpn-ping.conf'
+      info "#{server.hostname}: net.ipv4.ping_group_range #{gid} #{gid}"
     end
   end
 end
