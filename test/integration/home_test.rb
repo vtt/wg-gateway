@@ -116,11 +116,12 @@ class HomeTest < ScaffoldTestCase
     assert_not Node.authorized_for?(other, 'read'), 'no device: no node'
   end
 
-  test 'the menu: Home, VPN, Devices (Tunnels below it), Security, Maintenance' do
+  test 'the menu: Home, VPN, Devices (My devices, Tunnels, Connections below it), Security, Maintenance' do
     load Rails.root.join('db/seeds.rb')
     top = VueScaffold::Menu.where(parent_id: nil).order(:order).pluck(:name) - %w[replication] # (the gem's, with replication set up: last)
     assert_equal %w[home vpn devices security maintenance], top
     assert_equal 'devices', VueScaffold::Menu.find_by!(name: 'devices.tunnels').parent.name
+    assert_equal %w[devices.mine devices.tunnels devices.connections], VueScaffold::Menu.where(parent: VueScaffold::Menu.find_by!(name: 'devices')).order(:order).pluck(:name), 'My devices first'
     assert_equal 'vue_scaffold_root_path', VueScaffold::Menu.find_by!(name: 'home').link
   end
 

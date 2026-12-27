@@ -37,6 +37,23 @@ namespace :setup do
   # deploy writes it)
   def sso_unset?(text) = text.nil? || text.lines.all? { |line| line.strip.empty? || line.lstrip.start_with?('#') }
 
+  # A SCRAM-SHA-256 verifier of password, as PostgreSQL stores it
+  # (pg_authid.rolpassword): ALTER ROLE ... PASSWORD '<verifier>' sets it
+  # without the password itself in a command or PostgreSQL's log
+  def scram_verifier(password, salt: SecureRandom.random_bytes(16), iterations: 4096)
+    salted = OpenSSL::KDF.pbkdf2_hmac(password.to_s, salt: salt, iterations: iterations, length: 32, hash: 'sha256')
+    client = OpenSSL::HMAC.digest('sha256', salted, 'Client Key')
+    server = OpenSSL::HMAC.digest('sha256', salted, 'Server Key')
+    base64 = ->(bytes) { [ bytes ].pack('m0') }
+    "SCRAM-SHA-256$#{iterations}:#{base64.(salt)}$#{base64.(OpenSSL::Digest::SHA256.digest(client))}:#{base64.(server)}"
+  end
+
+  # does a stored verifier take this password? (false: none, md5, another's)
+  def scram_matches?(verifier, password)
+    match = verifier.to_s.match(/\ASCRAM-SHA-256\$(\d+):([^$]+)\$([^:]+):(.+)\z/) or return false
+    scram_verifier(password, salt: match[2].unpack1('m0'), iterations: match[1].to_i) == verifier
+  end
+
   # a file on the server as text, with its last newline; nil when it isn't there
   def remote_text(path)
     return nil unless test("[ -f #{path} ]")
@@ -465,6 +482,21 @@ namespace :setup do
 
   desc "Check the app's files on each server: the database, nginx's site, master.key, puma.rb"
   task :check do
+    # The app role's password, the same on every node: vue_scaffold's
+    # on_primary signs in to the primary's database over the mesh with this
+    # node's database.yml (its replication-routing.md §4.1). A node's own
+    # PostgreSQL is reached over the socket without it, so it's only for
+    # that. The one a node has already, else a new one.
+    stage = fetch(:stage).to_s
+    password = nil
+    on roles(:app), in: :sequence do
+      path = "#{fetch :deploy_to}/shared/config/database.yml"
+      next unless test("[ -f #{path} ]")
+      db = YAML.safe_load(capture(:cat, path), aliases: true).to_h[stage] || {}
+      password ||= db['password'] unless db['host'] || db['password'].to_s.empty?
+    end
+    password ||= SecureRandom.hex(24)
+
     on roles(:app) do |server|
       shared = "#{fetch :deploy_to}/shared"
       execute :mkdir, '-p', "#{shared}/config", "#{shared}/nginx/vpn"
@@ -472,14 +504,32 @@ namespace :setup do
         ask(:'database host', nil)
         ask(:'database name', "#{fetch :application}_#{fetch :stage}")
         ask(:'database username', fetch(:application))
-        ask(:'database password', SecureRandom.hex(16), echo: false)
         config = { 'database' => fetch(:'database name'), 'adapter' => 'postgresql', 'encoding' => 'utf8', 'pool' => 20, 'timeout' => 5000 }
-        config.merge!('host' => fetch(:'database host'), 'username' => fetch(:'database username'), 'password' => fetch(:'database password')) if fetch(:'database host')
+        if fetch(:'database host')
+          ask(:'database password', SecureRandom.hex(16), echo: false)
+          config.merge!('host' => fetch(:'database host'), 'username' => fetch(:'database username'), 'password' => fetch(:'database password'))
+        else
+          config['password'] = password # (the cluster's: set on the role below)
+        end
         info "Creating #{shared}/config/database.yml ..."
-        upload!(StringIO.new({ fetch(:stage).to_s => config }.to_yaml), "#{shared}/config/database.yml")
+        upload!(StringIO.new({ stage => config }.to_yaml), "#{shared}/config/database.yml")
         execute :chmod, '600', "#{shared}/config/database.yml"
       end
-      db = YAML.safe_load(capture(:cat, "#{shared}/config/database.yml"))[fetch(:stage).to_s]
+      db = YAML.safe_load(capture(:cat, "#{shared}/config/database.yml"), aliases: true)[stage]
+      # its own PostgreSQL and no password yet (a node set up before): the
+      # cluster's added, the file as it was kept beside it
+      if !db['host'] && db['password'].to_s.empty?
+        path = "#{shared}/config/database.yml"
+        execute :cp, '-p', path, "#{path}.#{Time.now.strftime('%Y%m%d%H%M%S')}"
+        all = YAML.safe_load(capture(:cat, path), aliases: true)
+        all[stage]['password'] = password
+        upload!(StringIO.new(all.to_yaml), path)
+        execute :chmod, '600', path
+        db = all[stage]
+        info "#{server.hostname}: the app role's password added to #{path}"
+      elsif !db['host'] && db['password'] != password
+        warn "#{server.hostname}: database.yml's password differs from another node's: on_primary can't sign in to the primary from every node. Make them the same."
+      end
       pg = fetch(:postgresql_version)
       if db['host']
         psql = %(PGPASSWORD=#{Shellwords.escape(db['password'].to_s)} psql -h #{Shellwords.escape(db['host'])} -U #{Shellwords.escape(db['username'].to_s)})
@@ -499,6 +549,18 @@ namespace :setup do
         info "Creating the database #{db['database']} ..."
         sql = %(CREATE DATABASE "#{db['database']}" TEMPLATE template0 ENCODING 'UTF8' LOCALE_PROVIDER icu ICU_LOCALE 'en-US' LC_COLLATE 'C.UTF-8' LC_CTYPE 'C.UTF-8')
         execute "#{psql} -XAtc #{Shellwords.escape(sql)} postgres"
+      end
+      # its own PostgreSQL: the app role's password is database.yml's (SCRAM,
+      # checked against the stored verifier here, never sent as it is)
+      unless db['host']
+        role = db['username'] || server.user
+        quoted = "'#{role.to_s.gsub("'", "''")}'"
+        stored = capture(:psql, 'postgres', '-XAtc', Shellwords.escape("SELECT coalesce(rolpassword, '') FROM pg_authid WHERE rolname = #{quoted}")).strip
+        unless scram_matches?(stored, db['password'])
+          sql = %(ALTER ROLE "#{role.to_s.gsub('"', '""')}" PASSWORD '#{scram_verifier(db['password'])}')
+          execute :psql, 'postgres', '-XAtqc', Shellwords.escape(sql)
+          info "#{server.hostname}: the PostgreSQL role #{role}'s password set (database.yml's)"
+        end
       end
       # nginx: a self-signed certificate until a real one is put there
       unless test("[ -f #{shared}/nginx/vpn/private.pem ]")

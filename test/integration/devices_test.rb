@@ -46,6 +46,23 @@ class DevicesTest < ScaffoldTestCase
     assert_equal({ columns: { 'mine' => { 'operator' => 'eq', 'value1' => 'yes' } } }, widget[:search])
   end
 
+  test "Devices › My devices: the menu's entry for the list searched for Mine, its own page (Reset: everyone's again)" do
+    VueScaffold::Menus.sync!
+    menu = VueScaffold::Menu.find_by!(name: 'devices.mine')
+    assert_equal [ 'My devices', 'devices', 'WireguardConfig?mine=yes' ], [ menu.label, menu.parent.name, menu.link ]
+    path, query = menu.url.split('?', 2)
+    assert_equal VueScaffold::Menu.find_by!(name: 'devices').url, path, 'the Devices list, searched'
+    searching = Rack::Utils.parse_query(query)['_searching_']
+    assert_equal({ 'columns' => { 'mine' => { 'operator' => 'eq', 'value1' => 'yes' } } }, JSON.parse(searching))
+
+    @admin.wireguard_configs.create!(name: 'desktop')
+    sign_in(@admin, PASSWORD)
+    assert_equal %w[desktop], names(scaffold(:get, DEVICES, _searching_: searching)), 'a site admin: their own alone'
+    assert_equal %w[desktop laptop phone], names(scaffold(:get, DEVICES, _searching_: { columns: {} })).sort, 'reset: everyone\'s'
+    sign_in(@alice, PASSWORD)
+    assert_equal %w[laptop], names(scaffold(:get, DEVICES, _searching_: searching))
+  end
+
   test 'Last connected: its latest handshake, stale when idle 90 days, disabled for it; its owner enables it again, idle from then' do
     @laptop.wireguard_peers.find_by!(node: @hub1).update_columns(last_handshake_at: 2.days.ago)
     @phone.update_columns(created_at: 100.days.ago)

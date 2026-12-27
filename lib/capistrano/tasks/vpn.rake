@@ -12,10 +12,11 @@ require 'json'
 #   vpn:sudoers   NodeSync's sudo rules (bin/rails vpn:sudoers: exact
 #                 commands, made from the node's subnets and the app's paths),
 #                 and its route helper, /usr/local/sbin/vpn-routes
+#   vpn:app_role_mesh  the app's own role allowed from the mesh (pg_hba.conf):
+#                 on_primary signs in to the primary's database as the app
 #
-# And, while vue_scaffold's Capistrano tasks know only the gem's default
-# replication role (vs_peer), this app's (config.replication_role, in
-# config/initializers/vue_scaffold.rb) made and allowed beside it.
+# (The replication role, vpn_peer: vue_scaffold's tasks, :vs_replication_role
+# read from config/initializers/vue_scaffold.rb.)
 namespace :vpn do
   def vpn_node_settings(server) = (server.properties.fetch(:vpn) || {}).transform_keys(&:to_sym)
 
@@ -27,11 +28,6 @@ namespace :vpn do
     abort("#{server.hostname}: vpn: { port: } must be a UDP port, 1 to 65535") unless port&.between?(1, 65_535)
     abort("#{server.hostname}: vpn: { port: #{port} } is the replication mesh's (wg0): pick another") if port == fetch(:mesh_port, 51_820).to_i && server.properties.fetch(:mesh)
     port
-  end
-
-  # the replication role the app logs its peers in as
-  def vpn_replication_role
-    File.read('config/initializers/vue_scaffold.rb')[/^\s*VueScaffold\.config\.replication_role\s*=\s*'(\w+)'/, 1] || 'vs_peer'
   end
 
   desc 'WireGuard, iproute2, iptables, nftables, IP forwarding and the firewall on each exit node'
@@ -158,25 +154,25 @@ namespace :vpn do
     end
   end
 
-  # (vue_scaffold's tasks make vs_peer and allow it; the app's role too)
-  task :replication_role do
-    role = vpn_replication_role
-    next if role == 'vs_peer'
+  # The app's own role from the mesh too: vue_scaffold's on_primary signs in
+  # to the primary's database as the app (its database.yml's user and
+  # password, setup:check's), not as the replication role
+  # (replication-routing.md §4.1)
+  task :app_role_mesh do
     on VueScaffold::CapistranoNodes.all do |host|
-      sql = "DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = '#{role}') THEN CREATE ROLE #{role}; END IF; END $$"
-      execute :psql, 'postgres', '-XAtq', '-c', Shellwords.escape(sql) # (as the app's user: a superuser of its own PostgreSQL)
-      database = VueScaffold::CapistranoNodes.database(self)[:database]
+      db = VueScaffold::CapistranoNodes.database(self)
+      next if db[:host] # (a database server of its own: its pg_hba.conf is its administrator's)
+      role = db[:username] || host.user
       hba = capture(:psql, 'postgres', '-XAtc', Shellwords.escape('SHOW hba_file')).strip
-      line = "host  #{database}  #{role}  #{fetch :mesh_network}  scram-sha-256"
-      # (its rules read through PostgreSQL, as the superuser it is: no sudo)
-      allowed = "SELECT 1 FROM pg_hba_file_rules WHERE type = 'host' AND '#{database}' = ANY(database) AND '#{role}' = ANY(user_name)"
+      line = "host  #{db[:database]}  #{role}  #{fetch :mesh_network}  scram-sha-256"
+      allowed = "SELECT 1 FROM pg_hba_file_rules WHERE type = 'host' AND '#{db[:database]}' = ANY(database) AND '#{role}' = ANY(user_name)"
       next if capture(:psql, 'postgres', '-XAtc', Shellwords.escape(allowed)).strip == '1'
-      sudo "printf '%s\\n' #{Shellwords.escape("# replication peers (the app's role), over the WireGuard mesh only (cap #{fetch :stage} vpn:replication_role)")} #{Shellwords.escape(line)} >> #{hba}"
+      sudo "printf '%s\\n' #{Shellwords.escape("# the app's role, from the WireGuard mesh only: on_primary (cap #{fetch :stage} vpn:app_role_mesh)")} #{Shellwords.escape(line)} >> #{hba}"
       execute :psql, 'postgres', '-XAtqc', Shellwords.escape('SELECT pg_reload_conf()')
       info "#{VueScaffold::CapistranoNodes.name(host)}: #{line}"
     end
   end
 end
 
-before 'replication:nodes:prepare', 'vpn:replication_role'
-after 'replication:pgsql', 'vpn:replication_role'
+before 'replication:nodes:prepare', 'vpn:app_role_mesh'
+after 'replication:pgsql', 'vpn:app_role_mesh'

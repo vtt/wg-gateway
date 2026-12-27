@@ -72,14 +72,18 @@ class WireguardConfig < ApplicationRecord
   def self.vs_config
     {
       label: 'Devices',
-      menu: { name: 'devices', label: 'Devices', icon: 'fa-laptop', order: 200 }, # (Home 10, VPN 100, Devices 200, Security, Maintenance: db/seeds.rb)
+      menu: [
+        { name: 'devices', label: 'Devices', icon: 'fa-laptop', order: 200 }, # (Home 10, VPN 100, Devices 200, Security, Maintenance: db/seeds.rb)
+        # the signed-in user's own devices, a site admin's too: the list searched for Mine (resettable)
+        { name: 'devices.mine', parent: 'devices', label: 'My devices', icon: 'fa-user', order: 5, search: { mine: 'yes' } }
+      ],
       list: { columns: %i[name configurable enabled expires_at last_connected config_status wireguard_peers], csv: %i[name configurable enabled expires_at last_connected config_status wireguard_peers updated_by updated_at] }, # (Download CSV: an inventory; the audits' count on screen alone)
       show: { columns: %i[name configurable enabled expires_at last_connected config_status vpn_dns public_key persistent_keepalive allowed_ips masquerade wireguard_peers] },
       create: { columns: %i[name enabled expires_at vpn_dns persistent_keepalive allowed_ips masquerade] },
       columns: {
         # (searched and sorted by its name: a user's, a server's)
         configurable: { label: 'Owner', search_sql: OWNER_NAME_SQL, sort_sql: OWNER_NAME_SQL },
-        # (search only: the searcher's own devices, vs_search_mine; Home's My devices)
+        # (search only: the searcher's own devices, vs_search_mine; Home's My devices, the menu's Devices › My devices)
         mine: { label: 'Mine', search_ui: :select, options: { select: [ %w[Yes yes] ] } },
         wireguard_peers: { label: 'Tunnels' },
         config_status: { label: 'Config', description: 'Download again: the copy on the device lacks something (new servers, changed settings), as My tunnels on Home says' },
