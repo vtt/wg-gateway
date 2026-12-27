@@ -42,9 +42,9 @@ class HomeTest < ScaffoldTestCase
     widgets = dashboard(@john)
     assert_equal %w[my_devices my_tunnels my_access], widgets.map { it[:id] }, "My access last, at its full height"
     assert_equal 'none', widgets.find { it[:id] == 'my_access' }[:max_height], 'never capped'
-    assert_equal %w[exit_nodes usage failed_jobs my_devices my_tunnels my_access], dashboard(@admin).select { it[:area].to_s == 'main' }.map { it[:id].to_s }, 'exit nodes first, their usage below, My access last'
+    assert_equal %w[alerts exit_nodes usage failed_jobs my_devices my_tunnels my_access], dashboard(@admin).select { it[:area].to_s == 'main' }.map { it[:id].to_s }, 'alerts first, then exit nodes, their usage below, My access last'
     assert_equal 'Version', dashboard(@admin).find { it[:id].to_s == 'version' }[:title]
-    assert_equal %w[database exit_nodes failed_jobs my_access my_tunnels], dashboard(@admin).select { it[:type].to_s == 'table' && it[:striped] }.map { it[:id].to_s }.sort, 'every table striped'
+    assert_equal %w[alerts database exit_nodes failed_jobs my_access my_tunnels], dashboard(@admin).select { it[:type].to_s == 'table' && it[:striped] }.map { it[:id].to_s }.sort, 'every table striped'
     assert_equal %w[version services replication background_jobs sign_ins], dashboard(@admin).select { it[:area].to_s == 'left' }.map { it[:id].to_s }, 'Services, Replication, Background jobs and Sign-ins below Version'
     assert_equal %w[Waiting Oldest\ waiting Running Failing\ now Dead Processed\ today], widget(dashboard(@admin), 'background_jobs').keys
     assert_equal %w[database], dashboard(@admin).select { it[:area].to_s == 'right' }.map { it[:id].to_s }, 'Database on the right'
@@ -65,6 +65,19 @@ class HomeTest < ScaffoldTestCase
     rows = widget(dashboard(@admin), 'failed_jobs')
     assert_equal [ [ 'NodeSyncJob', 'dead after 5 tries', 'RuntimeError' ], [ 'VueScaffold::TranslationsJob', 'failing, runs again (1 tries so far)', 'ActiveRecord::RecordInvalid' ] ], rows.map { it.drop(1) }.sort
     assert_not dashboard(@john).any? { it[:id] == 'failed_jobs' }, 'site admins only'
+  end
+
+  test "Alerts: the app's own alerts on, the most serious first; site admins only" do
+    assert_empty widget(dashboard(@admin), 'alerts')
+    assert_equal 'No alerts on', dashboard(@admin).find { it[:id] == 'alerts' }[:empty]
+    VueScaffold::Alert.raise!("nat_tunnel_down:#{@web.id}", 'Server web (behind NAT): its tunnel is down on hub1')
+    rows = widget(dashboard(@admin), 'alerts')
+    assert_equal 1, rows.size
+    assert_match(/critical/i, rows.first[0], 'nat_tunnel_down: critical')
+    assert_match 'Server web (behind NAT): its tunnel is down on hub1', rows.first[1]
+    assert_not dashboard(@john).any? { it[:id] == 'alerts' }, 'site admins only'
+    VueScaffold::Alert.clear!("nat_tunnel_down:#{@web.id}")
+    assert_empty widget(dashboard(@admin), 'alerts')
   end
 
   test 'My access: only through the user\'s groups (a site admin reading every record reaches nothing by it), each server with the teams that grant it' do

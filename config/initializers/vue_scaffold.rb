@@ -75,7 +75,10 @@ Rails.application.config.to_prepare do
         end
       end
 
-      # the top: failures to deal with (replicated jobs', the queue's: app/models/app_status.rb)
+      # the top: the app's own alerts on (a tunnel, a node's services or sync:
+      # app/models/vpn_alerts.rb; Maintenance > Alerts), the most serious first
+      d.alerts area: :main, order: 3 # (above Exit nodes)
+      # then failures to deal with (replicated jobs', the queue's: app/models/app_status.rb)
       d.failed_jobs area: :main, order: 10, extra: ->(_user) { AppStatus.queue_failures }
       # the signed-in user's devices, for admins too: the Devices list searched
       # for Mine (WireguardConfig.vs_search_mine), its menu's QR codes, Download all
