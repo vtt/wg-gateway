@@ -28,6 +28,9 @@ target: Server
 </ul>
 <p>Setting one up is in <a href="#help:vpn.nat">A network behind NAT</a>.</p>
 
+<h3>Who reaches it: Access check</h3>
+<p><strong>Access check</strong> on any server's menu picks a user and says whether they reach the server, and if not, why, step by step: the user and the server enabled, the server in a team, the group and team that grant it (or each way that's blocked, and by what: a disabled membership, group, route or team, a route not started or expired; with no route at all, the groups that reach its teams), its tunnel behind NAT or the one it's reached through, its <strong>Monitor</strong>, each of the user's devices (enabled, its config downloaded since and routing to the server, when it last connected) and any exit node not syncing. Each step it fails says what to do. It's offered to whoever may see the server and some users: site admins, and a team's security group for its own servers.</p>
+
 <h3>Adding a server</h3>
 <ol>
 <li>Choose <strong>New</strong>. Give its <strong>Name</strong>, and its <strong>IPv4</strong> address, <strong>IPv6</strong> address or both.</li>

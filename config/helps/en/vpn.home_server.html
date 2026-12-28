@@ -74,6 +74,7 @@ sudo ufw allow from 10.101.0.0/16</pre></li>
 </ol>
 <p>With <strong>Masquerade</strong>, each tunnel's config turns forwarding on and sends what comes in from its exit node out to your home network as the home server itself, whatever its network interface is called. The other machines answer the home server, which passes the answers back: nothing to set up on them or on your home router. Without it, they'd see the VPN's addresses and send their answers to your home router, which doesn't know where those are.</p>
 <p>It works only with <code>wg-quick</code> on Linux (it adds <code>PostUp</code> and <code>PostDown</code> lines to each config), which is how step 4 runs the tunnels.</p>
+<p><strong>A machine of its own on the list</strong>: to give one of those machines (the NAS at <code>192.168.201.20</code>, say) a name like <code>nas.vpn</code>, its own teams or a <strong>Monitor</strong>, an administrator adds it as a server of its own: on <strong>Servers</strong>, <strong>New</strong>, its <strong>IPv4</strong>, <strong>Reached through</strong> the home server, and a <strong>DNS name</strong>. Its address must be in the home server's <strong>Allowed IPs</strong> (above). A team given only the NAS reaches just that address; the home server's own team still reaches everything behind it. See <a href="#help:vpn.nat">A network behind NAT</a> (<strong>Reached through</strong>).</p>
 
 <h3>5. Your laptop (and everyone else's)</h3>
 <ol>
@@ -86,6 +87,7 @@ sudo ufw allow from 10.101.0.0/16</pre></li>
 <h3>If it doesn't answer</h3>
 <ul>
 <li>First, <strong>Tunnel check</strong> on your home server's menu (<strong>VPN › Servers</strong>). It goes through its tunnel step by step: enabled, downloaded and up to date, connected to each exit node (and when it last was), in a team. Each step it fails says what to do.</li>
+<li>For one person and one server, <strong>Access check</strong> on the server's menu (pick the person), or on a device's menu (pick the server), says whether they reach it and what's missing: their access, the tunnel, their device's download.</li>
 <li>On the home server, <code>sudo wg show</code>: every tunnel should have a recent handshake. None: check that it has internet access and that the services are running (<code>systemctl status wg-quick@node1</code>).</li>
 <li>On the home server, <code>ip address show dev lo</code> should list <code>192.168.201.1/32</code>.</li>
 <li>Your laptop's tunnel must be a fresh download: <strong>My tunnels</strong> on Home shouldn't say <strong>download again</strong>.</li>

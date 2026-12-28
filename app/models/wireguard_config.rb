@@ -105,7 +105,9 @@ class WireguardConfig < ApplicationRecord
         download_all: { type: :member, client: 'download_when_ready', permission: 'download_all', label: 'Download all', icon: 'fa-file-archive' },
         download_all_ready: { type: :member, menu: false, permission: 'download_all' },
         # (every tunnel's QR code in one dialog, for a phone to scan one by one)
-        qr_codes: { type: :member, label: 'QR codes', icon: 'fa-qrcode' }
+        qr_codes: { type: :member, label: 'QR codes', icon: 'fa-qrcode' },
+        # (whether it reaches a server, and if not why: AccessCheck)
+        **ChecksAccess::ACTION
       }
     }
   end
@@ -162,6 +164,11 @@ class WireguardConfig < ApplicationRecord
   # a device's, to whoever downloads it all: its owner (a server's goes onto the server)
   def self.qr_codes_authorized_for?(user, record = nil, options = {})
     record ? record.device? && record.authorized_for?(user, 'download_all', options) : authorized_for?(user, 'download_all', options)
+  end
+
+  # (a device they may read: its owner's, an administrator's)
+  def self.access_check_authorized_for?(user, record = nil, options = {})
+    record ? record.device? && record.authorized_for?(user, 'read') : signed_in?(user)
   end
 
   # signed-in users get the list, New and the actions (on their own devices)
@@ -230,6 +237,23 @@ class WireguardConfig < ApplicationRecord
   def no_access? = device? && Server.accessible_by(configurable).none?
 
   module ScaffoldActions
+    include ChecksAccess::Actions
+
+    # GET: the form picking the server (those the user may see); POST:
+    # whether this device reaches it, step by step (AccessCheck)
+    def action_access_check
+      return unauthorized unless @model.access_check_authorized_for?(@user, @record)
+
+      servers = Server.authorized_query(@user, 'read')
+      unless @verb == 'POST'
+        return access_check_panel(model: Server, query: servers, column: 'server', label: 'Server',
+                                  description: 'Whether this device reaches it, and if not why', title: "Access check: what does #{@record.name} reach?")
+      end
+
+      server = servers.find_by(id: params['server_id']) or return access_check_refused('server_id', 'Pick a server')
+      access_check_result(AccessCheck.new(user: @record.configurable, server:, device: @record))
+    end
+
     # whether Download all may go ahead: its link, or the reason not
     def action_download_all_ready
       if @record.no_access?

@@ -184,7 +184,9 @@ class Server < ApplicationRecord
         download_tunnel: { type: :member, client: 'download_when_ready', label: 'Download tunnel', icon: 'fa-file-archive', hidden: true },
         download_tunnel_ready: { type: :member, menu: false, hidden: true },
         # (what its tunnel lacks, step by step: never connected, or down on a node)
-        tunnel_check: { type: :member, label: 'Tunnel check', icon: 'fa-stethoscope', hidden: true }
+        tunnel_check: { type: :member, label: 'Tunnel check', icon: 'fa-stethoscope', hidden: true },
+        # (whether a user reaches it, and if not why: AccessCheck)
+        **ChecksAccess::ACTION
       }
     }
   end
@@ -219,24 +221,41 @@ class Server < ApplicationRecord
     record.wireguard_config.present? && (download_tunnel_authorized_for?(user, record) || edit_tunnel_authorized_for?(user, record))
   end
 
+  # (on a server they may read, to whoever may see some user: site admins,
+  # a team's security group for its own servers and the users they see)
+  def self.access_check_authorized_for?(user, record = nil, options = {})
+    return false unless WireguardConfig.signed_in?(user)
+    return false if VueScaffold.denied_query?(VueScaffold::User.authorized_query(user, 'read'))
+
+    record.nil? || record.authorized_for?(user, 'read')
+  end
+
   module ScaffoldActions
+    include ChecksAccess::Actions
+
     # its tunnel's checklist (Server#tunnel_checklist), each step passed or
     # what to do about it
     def action_tunnel_check
       return unauthorized unless @model.tunnel_check_authorized_for?(@user, @record)
 
       steps = @record.tunnel_checklist
-      icons = { ok: [ 'fa-check-circle', 'has-text-success' ], fail: [ 'fa-times-circle', 'has-text-danger' ],
-                warn: [ 'fa-exclamation-triangle', 'has-text-warning-dark' ], info: [ 'fa-info-circle', 'has-text-grey' ] }
-      items = steps.map do |state, text, hint|
-        icon, css = icons.fetch(state)
-        %(<li style="margin-bottom: .5em"><span class="icon #{css}"><i class="fas #{icon}"></i></span> #{ERB::Util.h(text)}) +
-          (hint ? %(<br><span class="has-text-grey" style="margin-left: 2em; display: inline-block">#{hint}</span>) : '') + '</li>'
-      end
-      states = steps.map(&:first)
-      css = states.include?(:fail) ? 'is-danger' : (states.include?(:warn) ? 'is-warning' : 'is-success')
-      @json['_message_'] = { label: "Tunnel check: #{@record.name}", text: %(<ul>#{items.join}</ul>), css_class: css }
+      @json['_message_'] = { label: "Tunnel check: #{@record.name}", text: ChecksAccess.checklist_html(steps), css_class: ChecksAccess.checklist_css(steps) }
       respond(@json, :ok)
+    end
+
+    # GET: the form picking the user (those the user may see); POST: whether
+    # they reach this server, step by step (AccessCheck)
+    def action_access_check
+      return unauthorized unless @model.access_check_authorized_for?(@user, @record)
+
+      users = VueScaffold::User.authorized_query(@user, 'read')
+      unless @verb == 'POST'
+        return access_check_panel(model: VueScaffold::User, query: users, column: 'user', label: 'User',
+                                  description: 'Whether they reach it, and if not why', title: "Access check: who reaches #{@record.name}?")
+      end
+
+      user = users.find_by(id: params['user_id']) or return access_check_refused('user_id', 'Pick a user')
+      access_check_result(AccessCheck.new(user:, server: @record))
     end
 
     # the browser downloads its tunnel's zip (WireguardConfigsController#download_all)
