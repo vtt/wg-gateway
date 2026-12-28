@@ -140,7 +140,7 @@ class SecurityGroupsTest < ScaffoldTestCase
   end
 
 
-  test 'the Servers list: its columns in order, IPv6 hidden until shown; Tunnel (NAT) a checkbox, Yes or No on Show' do
+  test 'the Servers list: its columns in order, IPv6 hidden until shown; Tunnel (NAT) a checkbox, searched Yes or No, Yes or No on Show' do
     WireguardConfig.create!(configurable: @app2)
     sign_in(@admin, PASSWORD)
     body = scaffold(:get, '/en/servers').body['_scaffold_']
@@ -151,6 +151,10 @@ class SecurityGroupsTest < ScaffoldTestCase
     assert_equal 200, scaffold(:put, "/en/#{Server.vs_path}/preferences", hidden_columns: []).status # (Show all columns)
     assert_empty scaffold(:get, '/en/servers').body.dig('_scaffold_', 'preferences', 'hidden_columns'), 'their choice kept'
     assert_equal({ 'app1' => false, 'app2' => true }, body['items'].to_h { [ it['name']['value'], it['nat_tunnel']['value'] ] })
+    assert_includes body['config']['search']['columns'], 'nat_tunnel', 'in the advanced search'
+    searched = ->(value) { scaffold(:get, '/en/servers', _searching_: { columns: { nat_tunnel: { operator: 'eq', value1: value } } }).body.dig('_scaffold_', 'items').map { it['name']['value'] } }
+    assert_equal %w[app2], searched.('yes')
+    assert_equal %w[app1], searched.('no')
     show = scaffold(:get, "/en/servers/#{@app2.id}").body
     assert_equal 'Yes', (show['_panel_'] || show['_scaffold_'])['components'].find { it['column'] == 'nat_tunnel' }['value']
   end

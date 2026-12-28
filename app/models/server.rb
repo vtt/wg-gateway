@@ -163,6 +163,17 @@ class Server < ApplicationRecord
     end
   end
 
+  # Tunnel (NAT) searched: Yes, the servers behind NAT (a tunnel of their
+  # own); No, the rest
+  def self.vs_search_nat_tunnel(query, condition, user: nil)
+    tunnels = WireguardConfig.unscoped.where(configurable_type: 'Server').select(:configurable_id)
+    case condition['value1'].to_s
+    when 'yes' then query.where(id: tunnels)
+    when 'no' then query.where.not(id: tunnels)
+    else query
+    end
+  end
+
   def self.vs_config
     {
       menu: [
@@ -182,7 +193,8 @@ class Server < ApplicationRecord
         dns_name: { label: 'DNS name', description: "Short, for VPN names: alex-home is reached as alex-home.#{Rails.application.config.x.vpn.dns_zone} (or alex-home alone) on the devices that use them. Blank: no name" },
         security_groups: { label: 'Security groups', description: 'The groups granted access to it: their enabled members reach it (Add to / Remove from security group)' },
         # (a column of its own, not the association: the list shows an association's value as text, never as a checkbox)
-        nat_tunnel: { label: 'Tunnel (NAT)', ui: 'checkbox', description: 'Behind NAT: it has a WireGuard tunnel to the exit nodes (Add tunnel, Edit tunnel, Download tunnel on its menu)' },
+        nat_tunnel: { label: 'Tunnel (NAT)', ui: 'checkbox', search_ui: :select, options: { select: { 'yes' => 'Yes', 'no' => 'No' } }, # (searched: vs_search_nat_tunnel)
+                      description: 'Behind NAT: it has a WireGuard tunnel to the exit nodes (Add tunnel, Edit tunnel, Download tunnel on its menu)' },
         access_paths: { label: 'Reached by', description: 'The ways users reach it now (VPN › User access): each user, through each group; the count opens them' },
         tunnel_status: { label: 'Tunnel up', description: "Behind NAT: its tunnel to each exit node, down when no handshake for #{TUNNEL_DOWN_AFTER.inspect}" }
       },
