@@ -1,18 +1,18 @@
-# A user told what they reach now (AccessNotice): the servers added, by team,
-# with their VPN names and addresses; those taken away; what to do with their
-# devices (add one, or download again). And the site admin's monthly access
+# A user told what they reach now (AccessNotice): the servers added, with
+# their VPN names, addresses and the groups of theirs granting each; those
+# taken away; what to do with their devices (add one, or download again). And the site admin's monthly access
 # review (AccessReview).
 class AccessMailer < ApplicationMailer
   def access_changed(user_id, added_ids, removed_ids)
     @user = VueScaffold::User.find_by(id: user_id) or return
     return unless @user.enabled && @user.email.present?
 
-    reachable = Server.accessible_by(@user).includes(:teams).index_by(&:id)
+    reachable = Server.accessible_by(@user).index_by(&:id)
     @added = Server.where(id: added_ids).select { reachable.key?(it.id) }.sort_by(&:name) # (still reached: changed since it was queued)
     return if @added.empty?
 
-    routed = Team.enabled.where(id: AccessRoute.active.granted_to(@user).select(:team_id)).pluck(:id).to_set
-    @teams = @added.to_h { |server| [ server, server.teams.select { routed.include?(it.id) }.map(&:name).sort ] }
+    names = VPNPermission.group_names_by_server(@user, @added.map(&:id))
+    @groups = @added.to_h { [ it, names.fetch(it.id, []) ] }
     @removed = Server.where(id: removed_ids).where.not(id: reachable.keys).order(:name).pluck(:name)
     @zone = Rails.application.config.x.vpn.dns_zone
     @devices = @user.wireguard_configs.where(enabled: true).order(:name).pluck(:name)
@@ -27,9 +27,8 @@ class AccessMailer < ApplicationMailer
     @review = AccessReview.new(now)
     site = "https://#{VueScaffold::Configuration['site_host'].to_s.strip.presence || 'localhost'}"
     @access_url = site + AccessPath.vs_collection_path(locale: I18n.default_locale)
-    @routes_url = site + AccessRoute.vs_collection_path(locale: I18n.default_locale)
     @servers_url = site + Server.vs_collection_path(locale: I18n.default_locale)
-    found = [ ([ @review.idle_users.size, 'idle user' ] if @review.idle_users.any?), ([ @review.unused_routes.size, 'unused route' ] if @review.unused_routes.any?) ]
+    found = [ ([ @review.idle_users.size, 'idle user' ] if @review.idle_users.any?), ([ @review.unused_groups.size, 'unused group' ] if @review.unused_groups.any?) ]
             .compact.map { |count, what| "#{count} #{what}#{'s' unless count == 1}" }
     mail(to:, subject: "[#{VueScaffold.site_title}] Access review: #{found.any? ? found.join(', ') : 'all access in use'}")
   end

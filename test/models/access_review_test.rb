@@ -12,59 +12,49 @@ class AccessReviewTest < ActiveSupport::TestCase
     @bob = VueScaffold::User.create!(login: 'bob', name: 'Bob', email: 'bob@example.invalid')
     @web = Server.create!(name: 'web', ipv4: '203.0.113.5')
     @db = Server.create!(name: 'db', ipv4: '203.0.113.6')
-    @ops = Team.create!(name: 'ops', servers: [ @web ])
-    @data = Team.create!(name: 'data', servers: [ @db ])
     @ops_group = group_of(@alice, @bob, name: 'Ops people')
     @data_group = group_of(@bob, name: 'Data people')
-    @ops_route = AccessRoute.create!(team: @ops, group: @ops_group, description: 'TICKET-1')
-    @data_route = AccessRoute.create!(team: @data, group: @data_group)
+    @ops_grant = grant_access(@ops_group, @web).sole
+    @data_grant = grant_access(@data_group, @db).sole
     long_given
   end
 
-  test 'idle users (never, or not for the days) with the groups they reach through; routes none of whose users connected' do
+  test 'idle users (never, or not for the days) with the groups they reach through; groups none of whose users connected' do
     connected(@alice, 3.days)
     connected(@bob, 90.days)
     review = AccessReview.new(@now)
     assert_equal 60, review.days
     assert_equal [ [ 'Bob', 'Data people, Ops people', 1 ] ], review.idle_users.map { [ it.user.name, it.groups.join(', '), it.devices ] }
     assert_equal (@now - 90.days).to_i, review.idle_users.first.last_connected.to_i
-    assert_equal [ 'Data people → data' ], review.unused_routes.map { it.route.to_label }, 'Alice used ops'
+    assert_equal [ 'Data people' ], review.unused_groups.map { it.group.name }, 'Alice used ops'
 
     carol = VueScaffold::User.create!(login: 'carol', name: 'Carol', email: 'carol@example.invalid')
     VueScaffold::Membership.where(id: VueScaffold::Membership.create!(group: @ops_group, user: carol).id).update_all(created_at: @long_ago)
     assert_equal %w[Carol Bob], AccessReview.new(@now).idle_users.map { it.user.name }, 'never connected first'
   end
 
-  test 'access given within the days is not judged yet: a membership or a route made, or a route started, since' do
+  test 'access given within the days is not judged yet: a membership or an access grant made since' do
     review = AccessReview.new(@now)
     assert_equal %w[Alice Bob], review.idle_users.map { it.user.name }
-    assert_equal 2, review.unused_routes.size
+    assert_equal 2, review.unused_groups.size
 
-    AccessRoute.where(id: @data_route.id).update_all(created_at: @now - 10.days)
+    VueScaffold::Permission.where(id: @data_grant.id).update_all(created_at: @now - 10.days)
     VueScaffold::Membership.where(group: @ops_group, user: @alice).update_all(created_at: @now - 10.days)
     review = AccessReview.new(@now)
     assert_equal %w[Bob], review.idle_users.map { it.user.name }, 'Bob has had ops for long'
-    assert_equal [ 'Ops people → ops' ], review.unused_routes.map { it.route.to_label }
-
-    AccessRoute.where(id: @ops_route.id).update_all(starts_at: @now - 5.days)
-    assert_empty AccessReview.new(@now).idle_users
+    assert_equal [ 'Ops people' ], review.unused_groups.map { it.group.name }
   end
 
-  test 'routes expiring within a month; enabled servers nobody can reach (in no team, or no active route)' do
-    @data_route.update!(expires_at: @now + 10.days)
-    @ops_route.update!(expires_at: @now + 60.days)
+  test 'enabled servers nobody can reach (granted to no group, or to one without an enabled member)' do
     lone = Server.create!(name: 'lone', ipv4: '203.0.113.7')
     Server.create!(name: 'off', ipv4: '203.0.113.8', enabled: false)
     lost = Server.create!(name: 'lost', ipv4: '203.0.113.9')
-    Team.create!(name: 'empty', servers: [ lost ])
-    review = AccessReview.new(@now)
-    assert_equal [ 'Data people → data' ], review.expiring_routes.map(&:to_label)
-    assert_equal [ lone, lost ], review.unreached_servers
+    grant_access(group_of(name: 'empty'), lost)
+    assert_equal [ lone, lost ], AccessReview.new(@now).unreached_servers
   end
 
   test 'emailed to site_email on the leader node; none without one, or with 0 days; the mail lists each part' do
     connected(@alice, 3.days)
-    @data_route.update!(expires_at: @now + 10.days)
     Server.create!(name: 'lone', ipv4: '203.0.113.7')
     assert_no_emails { perform_enqueued_jobs { AccessReview.run!(@now) } }
 
@@ -72,12 +62,11 @@ class AccessReviewTest < ActiveSupport::TestCase
     assert_emails(1) { perform_enqueued_jobs { AccessReview.run!(@now) } }
     mail = ActionMailer::Base.deliveries.last
     assert_equal [ 'admin@example.invalid' ], mail.to
-    assert_equal '[VPN] Access review: 1 idle user, 1 unused route', mail.subject.sub(/\[[^\]]+\]/, '[VPN]')
+    assert_equal '[VPN] Access review: 1 idle user, 1 unused group', mail.subject.sub(/\[[^\]]+\]/, '[VPN]')
     text = mail.text_part.body.to_s
     assert_match '- Bob (bob@example.invalid): last connected never, no devices; through Data people, Ops people', text
-    assert_match '- Data people -> data: 1 user, last connected never', text
-    assert_match(/EXPIRING WITHIN A MONTH \(1\)\n.*\n\n- Data people -> data: /, text)
-    assert_match '- lone (in no team)', text
+    assert_match '- Data people: 1 user, last connected never', text
+    assert_match(/SERVERS NOBODY CAN REACH \(1\)\n.*\n\n- lone\n/, text)
     assert_match 'Ops people', mail.html_part.body.to_s
 
     VueScaffold.trusted_write { VueScaffold::Configuration.find_by!(name: AccessReview::SETTING).update!(value: '0') }
@@ -92,8 +81,7 @@ class AccessReviewTest < ActiveSupport::TestCase
   # everyone's access given long ago (judged)
   def long_given
     VueScaffold::Membership.where(group: [ @ops_group, @data_group ]).update_all(created_at: @long_ago)
-    AccessRoute.update_all(created_at: @long_ago)
-    [ @ops_route, @data_route ].each(&:reload)
+    VueScaffold::Permission.where(id: [ @ops_grant.id, @data_grant.id ]).update_all(created_at: @long_ago)
   end
 
   def connected(user, ago)

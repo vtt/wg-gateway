@@ -16,16 +16,16 @@ access: signed_in
 <li><strong>Or</strong>, if your home network already uses an unusual range (<code>192.168.201.0/24</code>, say), use the server's own address there, or that whole network to reach other machines at home too (see <a href="#help:vpn.nat">A network behind NAT</a>).</li>
 </ul>
 
-<h3>1. The team and group (an administrator)</h3>
+<h3>1. The group (an administrator)</h3>
 <ol>
-<li><strong>VPN › Teams › New</strong>: a team for it, such as "Alex's home network".</li>
-<li>On the team's menu, <strong>Create security group</strong>, then add you, and only those who may reach your home server, to the group "VPN Team: Alex's home network".</li>
+<li><strong>Security › Groups</strong>: a group under <em>VPN: Administrators</em>, such as "VPN Team: Alex's home network".</li>
+<li>Add you, and only those who may reach your home server, to it.</li>
 </ol>
 <p>Keep the group small: whoever is in it may download the home server's tunnel config, which holds its private key.</p>
 
 <h3>2. The server and its tunnel (an administrator)</h3>
 <ol>
-<li><strong>VPN › Servers › New</strong>: a server such as <code>alex-home</code>, with <em>no</em> IPv4 or IPv6 address. Add it to the team: on the server's menu, <strong>Add to team</strong>, and pick the team (or the server's <strong>Teams</strong>, or the team's <strong>Servers</strong>).</li>
+<li><strong>VPN › Servers › New</strong>: a server such as <code>alex-home</code>, with <em>no</em> IPv4 or IPv6 address. Give the group access to it: on the server's menu, <strong>Add to security group</strong>, and pick the group.</li>
 <li>On the server's menu, <strong>Add tunnel (behind NAT)</strong>.</li>
 <li>Then <strong>Edit tunnel (behind NAT)</strong>, and set <strong>Allowed IPs</strong> to <code>192.168.201.1/32</code>. Leave <strong>Masquerade</strong> off: the address is on the home server itself. Save.</li>
 <li>Optionally, give the server a <strong>DNS name</strong> such as <code>alex-home</code> (its <strong>Edit</strong>): devices with <a href="#help:vpn.names">VPN names</a> then reach it as <code>alex-home</code>, at its address on whichever exit node they use.</li>
@@ -74,7 +74,7 @@ sudo ufw allow from 10.101.0.0/16</pre></li>
 </ol>
 <p>With <strong>Masquerade</strong>, each tunnel's config turns forwarding on and sends what comes in from its exit node out to your home network as the home server itself, whatever its network interface is called. The other machines answer the home server, which passes the answers back: nothing to set up on them or on your home router. Without it, they'd see the VPN's addresses and send their answers to your home router, which doesn't know where those are.</p>
 <p>It works only with <code>wg-quick</code> on Linux (it adds <code>PostUp</code> and <code>PostDown</code> lines to each config), which is how step 4 runs the tunnels.</p>
-<p><strong>A machine of its own on the list</strong>: to give one of those machines (the NAS at <code>192.168.201.20</code>, say) a name like <code>nas.vpn</code>, its own teams or a <strong>Monitor</strong>, an administrator adds it as a server of its own: on <strong>Servers</strong>, <strong>New</strong>, its <strong>IPv4</strong>, <strong>Reached through</strong> the home server, and a <strong>DNS name</strong>. Its address must be in the home server's <strong>Allowed IPs</strong> (above). A team given only the NAS reaches just that address; the home server's own team still reaches everything behind it. See <a href="#help:vpn.nat">A network behind NAT</a> (<strong>Reached through</strong>).</p>
+<p><strong>A machine of its own on the list</strong>: to give one of those machines (the NAS at <code>192.168.201.20</code>, say) a name like <code>nas.vpn</code>, its own access or a <strong>Monitor</strong>, an administrator adds it as a server of its own: on <strong>Servers</strong>, <strong>New</strong>, its <strong>IPv4</strong>, <strong>Reached through</strong> the home server, and a <strong>DNS name</strong>. Its address must be in the home server's <strong>Allowed IPs</strong> (above). A group given only the NAS reaches just that address; the groups given the home server still reach everything behind it. See <a href="#help:vpn.nat">A network behind NAT</a> (<strong>Reached through</strong>).</p>
 
 <h3>5. Your laptop (and everyone else's)</h3>
 <ol>
@@ -82,11 +82,11 @@ sudo ufw allow from 10.101.0.0/16</pre></li>
 <li>Download the laptop's config again (<strong>Devices</strong>, its menu, <strong>Download all</strong>), delete the old tunnels in the WireGuard app, and import the new ones (see <a href="#help:vpn.connecting">Connecting your devices</a>).</li>
 <li>Connect to any exit node and reach the home server at <code>192.168.201.1</code>: <code>ssh 192.168.201.1</code>, or <code>https://192.168.201.1</code> in a browser. With a DNS name and <a href="#help:vpn.names">VPN names</a> ticked on the laptop: <code>ssh alex-home</code>.</li>
 </ol>
-<p>Everyone else in the team's group does the same step 5 on their own devices. They get an email asking them to download again the next time they connect.</p>
+<p>Everyone else in the group does the same step 5 on their own devices. They get an email asking them to download again the next time they connect.</p>
 
 <h3>If it doesn't answer</h3>
 <ul>
-<li>First, <strong>Tunnel check</strong> on your home server's menu (<strong>VPN › Servers</strong>). It goes through its tunnel step by step: enabled, downloaded and up to date, connected to each exit node (and when it last was), in a team. Each step it fails says what to do.</li>
+<li>First, <strong>Tunnel check</strong> on your home server's menu (<strong>VPN › Servers</strong>). It goes through its tunnel step by step: enabled, downloaded and up to date, connected to each exit node (and when it last was), given to a group. Each step it fails says what to do.</li>
 <li>For one person and one server, <strong>Access check</strong> on the server's menu (pick the person), or on a device's menu (pick the server), says whether they reach it and what's missing: their access, the tunnel, their device's download.</li>
 <li>On the home server, <code>sudo wg show</code>: every tunnel should have a recent handshake. None: check that it has internet access and that the services are running (<code>systemctl status wg-quick@node1</code>).</li>
 <li>On the home server, <code>ip address show dev lo</code> should list <code>192.168.201.1/32</code>.</li>

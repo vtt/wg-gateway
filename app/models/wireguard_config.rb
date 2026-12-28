@@ -112,7 +112,7 @@ class WireguardConfig < ApplicationRecord
     }
   end
 
-  # the tunnels of the servers user reaches (their groups' routes to the servers' teams)
+  # the tunnels of the servers user reaches (their groups' access grants)
   def self.reachable_servers(user) = unscoped.where(configurable_type: 'Server', configurable_id: Server.accessible_by(user).select(:id))
 
   def self.signed_in?(user) = user.is_a?(VueScaffold::User) && user.enabled
@@ -147,8 +147,8 @@ class WireguardConfig < ApplicationRecord
 
   # site admins: every config; a user: their own devices. Download all: what
   # a tunnel's download allows (WireguardPeer): a user their own devices and
-  # the tunnels of the servers they reach (a server behind NAT: its team's,
-  # through their groups), an admin every server's too; never another user's
+  # the tunnels of the servers they reach (a server behind NAT: granted to
+  # a group of theirs), an admin every server's too; never another user's
   def self.authorized_query(user, permission = 'read', options = {})
     return none unless signed_in?(user)
     user = acting(user)
@@ -398,7 +398,7 @@ class WireguardConfig < ApplicationRecord
       Node.overlapping(cidr).order(:name).each { errors.add(:allowed_ips, "#{cidr} overlaps exit node #{it.name}'s tunnel subnet") }
       # (every node routes a network to one peer: a network another server
       # claims, or holding another server's address, would take its traffic;
-      # whatever their teams)
+      # whoever reaches them)
       self.class.networks_overlapping(cidr).where.not(id:).includes(:configurable).each do
         errors.add(:allowed_ips, "#{cidr} overlaps the networks behind server #{it.configurable&.name}")
       end

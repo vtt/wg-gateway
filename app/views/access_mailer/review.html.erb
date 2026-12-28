@@ -15,32 +15,22 @@
 </table>
 <% end %>
 
-<% if @review.unused_routes.any? %>
-<h3>Access routes nobody used (<%= @review.unused_routes.size %>)</h3>
-<p>None of the users these routes give access to connected in that time: still needed? (<a href="<%= @routes_url %>">Access routes</a>)</p>
+<% if @review.unused_groups.any? %>
+<h3>Security groups nobody used (<%= @review.unused_groups.size %>)</h3>
+<p>None of the users these groups give access to connected in that time: still needed? (Security › Groups; their servers on <a href="<%= @servers_url %>">Servers</a>)</p>
 <ul>
-<% @review.unused_routes.each do |unused| %>
-  <li><strong><%= unused.route.group&.name %> → <%= unused.route.team&.name %></strong>: <%= unused.users %> <%= unused.users == 1 ? 'user' : 'users' %>, last connected <%= day.(unused.last_connected) %><% if unused.route.description.present? %> <span style="color: #666;">(<%= unused.route.description %>)</span><% end %></li>
-<% end %>
-</ul>
-<% end %>
-
-<% if @review.expiring_routes.any? %>
-<h3>Access routes expiring within a month (<%= @review.expiring_routes.size %>)</h3>
-<p>Extend them on <a href="<%= @routes_url %>">Access routes</a> if the access is still needed; their users lose it otherwise.</p>
-<ul>
-<% @review.expiring_routes.each do |route| %>
-  <li><strong><%= route.group&.name %> → <%= route.team&.name %></strong>: <%= day.(route.expires_at) %></li>
+<% @review.unused_groups.each do |unused| %>
+  <li><strong><%= unused.group.name %></strong>: <%= unused.users %> <%= unused.users == 1 ? 'user' : 'users' %>, last connected <%= day.(unused.last_connected) %><% if unused.group.description.present? %> <span style="color: #666;">(<%= unused.group.description %>)</span><% end %></li>
 <% end %>
 </ul>
 <% end %>
 
 <% if @review.unreached_servers.any? %>
 <h3>Servers nobody can reach (<%= @review.unreached_servers.size %>)</h3>
-<p>Enabled, but in no team an active route grants: disable or delete them if they're gone, or add them to a team (<a href="<%= @servers_url %>">Servers</a>).</p>
+<p>Enabled, but no security group with an enabled member has access: disable or delete them if they're gone, or add them to a security group (<a href="<%= @servers_url %>">Servers</a>).</p>
 <ul>
 <% @review.unreached_servers.each do |server| %>
-  <li><strong><%= server.name %></strong><% if server.teams.any? %> <span style="color: #666;">(in <%= server.teams.map(&:name).sort.join(', ') %>)</span><% else %> <span style="color: #666;">(in no team)</span><% end %></li>
+  <li><strong><%= server.name %></strong></li>
 <% end %>
 </ul>
 <% end %>

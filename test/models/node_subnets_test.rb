@@ -66,12 +66,12 @@ class NodeSubnetsTest < ActiveSupport::TestCase
     assert_match(/overlaps exit node hub1's tunnel subnet/, config.errors[:allowed_ips].join)
   end
 
-  test 'networks behind servers: none overlapping another\'s, whatever their teams; refused whichever comes second' do
-    home = Server.create!(name: 'home', teams: [ Team.create!(name: 'mine') ])
+  test 'networks behind servers: none overlapping another\'s, whoever reaches them; refused whichever comes second' do
+    home = Server.create!(name: 'home')
     home.create_wireguard_config!(allowed_ips: [ '192.168.50.0/24' ])
-    office = Server.create!(name: 'office', teams: [ Team.create!(name: 'theirs') ])
+    office = Server.create!(name: 'office')
     config = office.build_wireguard_config(allowed_ips: [ '192.168.0.0/16' ])
-    assert_not config.valid?, 'holding home\'s, in another team'
+    assert_not config.valid?, 'holding home\'s, granted to others'
     assert_match(/overlaps the networks behind server home/, config.errors[:allowed_ips].join)
     assert office.build_wireguard_config(allowed_ips: [ '192.168.51.0/24' ]).valid?, 'beside it'
 

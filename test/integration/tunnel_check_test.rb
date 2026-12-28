@@ -2,7 +2,7 @@ require 'test_helper'
 
 # A server behind NAT's Tunnel check (Server#tunnel_checklist, its menu's
 # action): the server, its tunnel, its downloaded copy, each exit node's
-# handshake, its teams.
+# handshake, its security groups.
 class TunnelCheckTest < ScaffoldTestCase
   PASSWORD = 'Secret-pass-123'
 
@@ -12,11 +12,9 @@ class TunnelCheckTest < ScaffoldTestCase
     @bob = user('bob')
     @alice = user('alice')
     @admin = user('root', admin: true)
-    @home = Server.create!(name: 'home-server', teams: [ Team.create!(name: 'home') ])
+    @home = Server.create!(name: 'home-server')
     @tunnel = @home.create_wireguard_config!
-    Team.administrators_group!
-    @home.teams.first.create_group!(@admin)
-    VueScaffold::Group.find_by!(name: 'VPN Team: home').memberships.create!(user: @bob)
+    grant_access(group_of(@bob, name: 'VPN Team: home'), @home)
   end
 
   test 'never connected: never downloaded, then each node never connected, with what to run on the server' do
@@ -27,7 +25,7 @@ class TunnelCheckTest < ScaffoldTestCase
     assert_equal [ [ :fail, 'hub1: never connected' ], [ :fail, 'hub2: never connected' ] ], steps[3, 2].map { it.first(2) }
     assert_includes steps[3][2], 'sudo systemctl enable --now wg-quick@hub1'
     assert_includes steps[3][2], "hub1.example.org:#{@hub1.listen_port}"
-    assert_equal [ :ok, 'In home' ], steps[5].first(2)
+    assert_equal [ :ok, 'Reached through VPN Team: home' ], steps[5].first(2)
 
     sign_in(@bob, PASSWORD)
     get WireguardConfig.vs_member_path('download_all', id: @tunnel.id), headers: { 'Accept' => 'text/html' }
@@ -39,7 +37,7 @@ class TunnelCheckTest < ScaffoldTestCase
     assert_equal [ :warn, "Downloaded less than a minute ago (whether that copy is up to date wasn't recorded then)" ], @home.reload.tunnel_checklist[2].first(2)
   end
 
-  test 'a node down, one connected; the copy out of date after new keys; a node not syncing, a disabled one; in no team' do
+  test 'a node down, one connected; the copy out of date after new keys; a node not syncing, a disabled one; granted to no group' do
     @tunnel.wireguard_peers.each { it.record_download!(it.routes) }
     @tunnel.wireguard_peers.find_by!(node: @hub1).update_columns(last_handshake_at: 1.minute.ago)
     @tunnel.wireguard_peers.find_by!(node: @hub2).update_columns(last_handshake_at: 30.minutes.ago)
@@ -52,11 +50,11 @@ class TunnelCheckTest < ScaffoldTestCase
 
     @hub2.update_columns(sync_error: 'wg: failed')
     Node.create!(name: 'hub3', endpoint: 'hub3.example.org', tunnel_ipv4: '10.30.0.0/24', enabled: false)
-    @home.team_servers.destroy_all
+    @home.access_grants.destroy_all
     steps = @home.reload.tunnel_checklist.to_h { [ it[1], it[0] ] }
     assert_equal :warn, steps['hub2: exit node not syncing (wg: failed)']
     assert_equal :info, steps['hub3: exit node disabled, left out']
-    assert_equal :warn, steps['In no team: connected or not, nobody reaches it']
+    assert_equal :warn, steps['No security group has access: connected or not, nobody reaches it']
   end
 
   test 'a disabled server or tunnel, an expired one' do

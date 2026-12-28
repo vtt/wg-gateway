@@ -8,11 +8,11 @@
 #     MovieGenre.find_or_create_by!(name: genre_name)
 #   end
 
-# "VPN: Administrators": every permission on every team and every server,
-# and below them, and the dashboard (each team's security group, made with
-# its Create security group, holds the dashboard too: Home is for the users
+# "VPN: Administrators": every permission on every server (access on every
+# server too, for its group admins to grant: it reaches none itself), and
+# the dashboard (a group granted access gets it too: Home is for the users
 # in a group). Seed one node: replication copies it to the others.
-Team.administrators_group!
+VPNGroup.administrators!
 
 # The menu: Home, VPN, Devices (Tunnels below it), Security, Maintenance,
 # then the gem's Replication; the profile is always last. Home opens the

@@ -3,10 +3,10 @@
 # the server). Step by step, as the Tunnel check:
 # [ [ :ok, :fail, :warn or :info, the step, a hint (HTML) or nil ] ].
 #
-# - The user enabled; the server enabled and in a team.
+# - The user enabled; the server enabled and granted to a security group.
 # - Their ways to it (AccessPath, the rules the exit nodes apply): the active
-#   ones named; none, each blocked one with what stops it; no route at all,
-#   the server's teams and the groups that reach them.
+#   ones named; none, each blocked one with what stops it; no group of
+#   theirs granted it at all, the groups that are.
 # - Where it's routed: behind NAT its tunnel (down: the Tunnel check), or the
 #   tunnel it's reached through; its Monitor, failing from an exit node.
 # - Each device of theirs (or the one picked): enabled, not expired; its
@@ -60,39 +60,33 @@ class AccessCheck
                            : [ :fail, "#{user.to_label} is disabled", 'A disabled user reaches nothing: <strong>Security › Users</strong>, tick <strong>Enabled</strong>.' ])
     steps << (server.enabled ? [ :ok, "#{server.name} enabled", nil ]
                              : [ :fail, "#{server.name} is disabled", 'Nobody reaches it: <strong>Edit</strong> it and tick <strong>Enabled</strong>.' ])
-    teams = server.teams.order(:name).to_a
-    if teams.empty?
-      return steps << [ :fail, "#{server.name} is in no team: nobody reaches it", 'Choose <strong>Add to team</strong> on its menu.' ]
+    granted = VueScaffold::Group.unscoped.where(id: server.access_grants.select(:group_id)).order(:name).to_a
+    if granted.empty?
+      return steps << [ :fail, "No security group has access to #{server.name}: nobody reaches it", 'Choose <strong>Add to security group</strong> on its menu.' ]
     end
 
-    paths = AccessPath.unscoped.where(user_id: user.id, server_id: server.id).includes(:team, :group, :access_route).to_a
+    paths = AccessPath.unscoped.where(user_id: user.id, server_id: server.id).includes(:group).to_a
     active = paths.select { it.status == 'active' }
     if active.any?
-      ways = active.map { "#{it.team.name} (group #{it.group.name})" }.uniq.sort
-      steps << [ :ok, "Granted through #{ways.join(', ')}", nil ]
+      steps << [ :ok, "Granted through #{active.map { it.group.name }.uniq.sort.join(', ')}", nil ]
     elsif paths.any?
-      paths.sort_by { [ it.team.name, it.group.name ] }.each { steps << blocked_step(it) }
+      paths.sort_by { it.group.name }.each { steps << blocked_step(it) }
     else
-      reaching = AccessRoute.where(team_id: teams.map(&:id)).includes(:group, :team).sort_by { [ it.team.name, it.group.name ] }
-      groups = reaching.map { "#{it.group.name} (to #{it.team.name})" }.uniq
-      steps << [ :fail, "No group of theirs has an access route to #{teams.map(&:name).to_sentence} (#{server.name}'s #{teams.size == 1 ? 'team' : 'teams'})",
-                 groups.any? ? "Add them to one of the groups reaching it: #{h(groups.join(', '))} (<strong>Security › Groups</strong>, the group's <strong>Members</strong>); or <strong>Add access route</strong> on the team for a group of theirs."
-                             : 'No group reaches it yet: <strong>Create security group</strong> or <strong>Add access route</strong> on the team.' ]
+      names = granted.map(&:name)
+      steps << [ :fail, "They're in no security group with access to #{server.name}",
+                 "Add them to one of the groups reaching it: #{h(names.join(', '))} (<strong>Security › Groups</strong>, the group's <strong>Members</strong>); " \
+                 'or <strong>Add to security group</strong> on the server for a group of theirs.' ]
     end
     steps
   end
 
   # one way to it, and what stops it (AccessPath::STATUSES)
   def blocked_step(path)
-    route = path.access_route
-    way = "#{path.team.name} (group #{path.group.name})"
+    way = "group #{path.group.name}"
     case path.status
-    when 'not started' then [ :fail, "Through #{way}: the access route starts #{route.starts_at.to_fs(:long)}", 'It reaches nothing before then: <strong>VPN › Access routes</strong>, an earlier <strong>Starts at</strong>, or none.' ]
-    when 'expired' then [ :fail, "Through #{way}: the access route expired #{ago(route.expires_at)}", '<strong>VPN › Access routes</strong>: a later <strong>Expires at</strong>, or none.' ]
-    when 'membership disabled' then [ :fail, "Through #{way}: their membership of #{path.group.name} is disabled", '<strong>Security › Groups</strong>, the group\'s <strong>Members</strong>: enable it.' ]
-    when 'group disabled' then [ :fail, "Through #{way}: the group #{path.group.name} is disabled", '<strong>Security › Groups</strong>: enable it.' ]
-    when 'route disabled' then [ :fail, "Through #{way}: the access route is disabled", '<strong>VPN › Access routes</strong>: tick <strong>Enabled</strong>.' ]
-    when 'team disabled' then [ :fail, "Through #{way}: the team #{path.team.name} is disabled", '<strong>VPN › Teams</strong>: enable it.' ]
+    when 'membership disabled' then [ :fail, "Through #{way}: their membership is disabled", '<strong>Security › Groups</strong>, the group\'s <strong>Members</strong>: enable it.' ]
+    when 'group disabled' then [ :fail, "Through #{way}: the group is disabled", '<strong>Security › Groups</strong>: enable it.' ]
+    when 'access disabled' then [ :fail, "Through #{way}: its access grant is disabled", '<strong>Security › Permissions</strong>: the group\'s <em>access</em> on this server, tick <strong>Enabled</strong>.' ]
     else [ :fail, "Through #{way}: #{path.status}", nil ] # (the user or the server: named above)
     end
   end

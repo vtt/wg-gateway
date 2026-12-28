@@ -54,24 +54,24 @@ Rails.application.config.to_prepare do
     # The dashboard at the root path (the Home menu): what the signed-in user
     # may reach and their tunnels; for site admins, the exit nodes, the
     # replication and sign-ins too. Shown to the groups holding the
-    # site-wide `dashboard` permission: VPN: Administrators, each team's
-    # security group ("VPN Team: <team>"), and site admins; a user in no such
-    # group has no access, and no Home. Blocks get the user judged: the simulated
+    # site-wide `dashboard` permission: VPN: Administrators, each group
+    # granted access to a server (VPNPermission gives it), and site admins; a
+    # user in no such group has no access, and no Home. Blocks get the user judged: the simulated
     # one while a site admin simulates.
     # (its tables striped by the gem: every other row shaded, as the lists)
     config.dashboard do |d|
       signed_in = ->(user) { user.is_a?(VueScaffold::User) }
 
       # (last in the middle, at its full height: no max_height)
-      d.table('My access', id: 'my_access', order: 40, max_height: 'none', if: signed_in, columns: [ 'Server', 'VPN name', 'Teams', 'Addresses' ],
+      d.table('My access', id: 'my_access', order: 40, max_height: 'none', if: signed_in, columns: [ 'Server', 'VPN name', 'Through', 'Addresses' ],
               empty: 'No access yet: an administrator adds you to a group with access') do |user|
-        # (its teams: the ones the user's groups reach it through, not every team it's in)
+        # (through: the user's groups granting it)
         user = WireguardConfig.acting(user)
-        routed = Team.enabled.where(id: AccessRoute.active.granted_to(user).select(:team_id)).pluck(:id).to_set
+        groups = VPNPermission.group_names_by_server(user)
         zone = Rails.application.config.x.vpn.dns_zone
-        Server.accessible_by(user).includes(:teams, wireguard_config: { wireguard_peers: :node }).order(:name).map do |server|
+        Server.accessible_by(user).includes(wireguard_config: { wireguard_peers: :node }).order(:name).map do |server|
           [ server.name, (server.dns_name && "#{server.dns_name}.#{zone}").to_s,
-            server.teams.select { routed.include?(it.id) }.map(&:name).sort.join(', '), server.reach_addresses.join(', ') ]
+            groups.fetch(server.id, []).join(', '), server.reach_addresses.join(', ') ]
         end
       end
 

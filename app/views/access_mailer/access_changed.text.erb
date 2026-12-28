@@ -1,7 +1,7 @@
 You can now reach <%= @added.size == 1 ? 'this server' : 'these servers' %> through the VPN:
 
 <% @added.each do |server| -%>
-- <%= server.name %><%= " (#{server.dns_name}.#{@zone})" if server.dns_name %>: <%= server.reach_addresses.join(', ') %><%= " [#{@teams[server].join(', ')}]" if @teams[server].any? %>
+- <%= server.name %><%= " (#{server.dns_name}.#{@zone})" if server.dns_name %>: <%= server.reach_addresses.join(', ') %><%= " [#{@groups[server].join(', ')}]" if @groups[server].any? %>
 <% end -%>
 <% if @removed.any? -%>
 

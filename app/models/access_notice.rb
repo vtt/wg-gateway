@@ -2,7 +2,7 @@
 # they were last told (notified_server_ids) against the servers they reach
 # now (AccessPath: the rules the exit nodes apply). Checked every 10 minutes
 # on the cluster's leader node (AccessNoticeJob); a user's email waits until
-# their access hasn't changed for QUIET_FOR, so ten teams added in ten
+# their access hasn't changed for QUIET_FOR, so ten servers added in ten
 # minutes send one email, an hour after the last. Only when they reach
 # servers they didn't: those lost are listed too, but losing access alone
 # sends nothing. Added and taken away again before it's sent: nothing.

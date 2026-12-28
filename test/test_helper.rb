@@ -19,10 +19,15 @@ module ActiveSupport
     # Setup all fixtures in test/fixtures/*.yml for all tests in alphabetical order.
     fixtures :all
 
-    # a group of these users (enabled members): access routes are granted to
-    # groups only
+    # a group of these users (enabled members): access is granted to groups only
     def group_of(*users, name: "#{users.map(&:login).join('+')} #{SecureRandom.hex(3)}")
       VueScaffold::Group.create!(name:).tap { |group| users.each { VueScaffold::Membership.create!(group:, user: it) } }
+    end
+
+    # access to these servers granted to the group (VPNPermission), as Add to
+    # security group grants it
+    def grant_access(group, *servers, enabled: true)
+      servers.flatten.map { VueScaffold::Permission.create!(group:, name: VPNPermission::ACCESS, item: it, permissible_self: true, enabled:) }
     end
   end
 end

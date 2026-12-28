@@ -10,10 +10,9 @@ access: signed_in
 <ul>
 <li><strong>Exit nodes</strong> are the VPN servers your devices connect to. There may be several, in different places. Each device gets one tunnel to every exit node, so you can use whichever is nearest or up. All the nodes apply the same rules.</li>
 <li><strong>Servers</strong> are what you reach through the VPN: a machine, or a network, by its address (and, for devices that use <a href="#help:vpn.names">VPN names</a>, by a short name).</li>
-<li><strong>Teams</strong> group servers, such as everything one department looks after. A server can be in several teams.</li>
-<li><strong>Groups</strong> group people, and an <strong>access route</strong> gives a group a team. You reach a server when you're an enabled member of an enabled group that has an active access route to an enabled team the server is in.</li>
+<li><strong>Security groups</strong> group people, and each is given <strong>access</strong> to servers, one by one. A server can be given to several groups. You reach a server when you're an enabled member of an enabled group that has enabled access to it.</li>
 </ul>
-<pre>  your device ──WireGuard──▶ exit node ──▶ the servers of your groups' teams</pre>
+<pre>  your device ──WireGuard──▶ exit node ──▶ the servers your groups have access to</pre>
 <p>Only the servers you've been granted are sent through the VPN. All your other traffic (web browsing, your home network) goes out as usual.</p>
 
 <h3>The pages</h3>
@@ -24,5 +23,5 @@ access: signed_in
 <li><a href="#help:vpn.names">VPN names</a>: reaching servers by a short name instead of an address.</li>
 <li><a href="#help:vpn.home">Home</a>: the dashboard, with your devices, tunnels and access.</li>
 <li><a href="#help:vpn.troubleshooting">When it doesn't connect</a>: what to check.</li>
-<li><a href="#help:vpn.admin">Administering the VPN</a>: teams, servers, access routes and exit nodes, for those who manage them.</li>
+<li><a href="#help:vpn.admin">Administering the VPN</a>: servers, who reaches them, and exit nodes, for those who manage them.</li>
 </ul>

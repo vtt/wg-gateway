@@ -5,14 +5,13 @@ order: 35
 icon: fa-clipboard-check
 target: AccessPath
 ---
-<p>The <strong>User access</strong> screen (<strong>VPN › User access</strong>) lists every way a user reaches a server: one row for each user, server and access route. It's read only, worked out from the same rules the exit nodes apply, so it shows what the firewall allows, not what the screens suggest. Use it to check who reaches a server before or after a change, and for access reviews.</p>
+<p>The <strong>User access</strong> screen (<strong>VPN › User access</strong>) lists every way a user reaches a server: one row for each user, server and security group with access to it. It's read only, worked out from the same rules the exit nodes apply, so it shows what the firewall allows, not what the screens suggest. Use it to check who reaches a server before or after a change, and for access reviews.</p>
 
 <h3>The columns</h3>
 <ul>
 <li><strong>User</strong> and <strong>Server</strong>: who reaches what.</li>
-<li><strong>Team</strong> and <strong>Group</strong>: the way: the group's <a href="#help:vpn.access_routes">access route</a> to a team the server is in. A user who reaches a server two ways has two rows.</li>
-<li><strong>Status</strong>: <strong>Active</strong>, or what stops it: the user, their membership, the group or the route disabled, the route not started or expired, the team or the server disabled.</li>
-<li><strong>Route starts</strong> and <strong>Route expires</strong>: the route's period, where it has one.</li>
+<li><strong>Group</strong>: the way: a security group of theirs with access to the server (see <a href="#help:vpn.admin">Administering the VPN</a>). A user who reaches a server through two groups has two rows.</li>
+<li><strong>Status</strong>: <strong>Active</strong>, or what stops it: the user, their membership, the group, the group's access or the server disabled.</li>
 <li><strong>Devices</strong>: the user's enabled devices. None: they reach it on paper but can't connect yet.</li>
 <li><strong>Last connected</strong>: the user's latest handshake on any device. Access granted long ago and never or no longer used shows up here.</li>
 </ul>
@@ -22,9 +21,8 @@ target: AccessPath
 <p>It opens on the <strong>Active</strong> rows. In the advanced search:</p>
 <ul>
 <li><strong>Server</strong>: everyone who reaches it. <strong>User</strong>: everything they reach.</li>
-<li><strong>Team</strong> or <strong>Group</strong>: what one grant gives.</li>
+<li><strong>Group</strong>: what one group gives.</li>
 <li><strong>Status</strong> "User disabled": people disabled but still in groups, for a clean-up. Clear the search for every row.</li>
-<li><strong>Route expires</strong>: grants ending soon.</li>
 </ul>
 <p><strong>Download CSV</strong> on the list's menu gives the list as a spreadsheet, as it stands: its search and sort, every page, the columns you see. Use it for an access review, or to keep a record of one.</p>
 
@@ -32,15 +30,14 @@ target: AccessPath
 <p>On the 1st of each month, the site's address (the <code>site_email</code> setting on the Configurations screen) is emailed what to look at:</p>
 <ul>
 <li><strong>Users with access who haven't connected</strong> for 60 days, or never: when they last connected, their devices, and the groups that give them access (take them out of a group to end it).</li>
-<li><strong>Access routes nobody used</strong>: none of the users a route gives access to connected in that time.</li>
-<li><strong>Access routes expiring within a month</strong>: extend them if the access is still needed.</li>
-<li><strong>Servers nobody can reach</strong>: enabled, but in no team an active route grants.</li>
+<li><strong>Security groups nobody used</strong>: none of the users a group gives access to connected in that time.</li>
+<li><strong>Servers nobody can reach</strong>: enabled, but no group with an enabled member has access to them.</li>
 </ul>
-<p>Access given in the last 60 days (a membership or a route made, or a route started, since) isn't listed yet. The VPN doesn't record which servers a connection went to, so "used" means connected, through any exit node. The days are the <code>vpn_access_review_days</code> setting (0: no review email); with no <code>site_email</code> set, nothing is sent.</p>
-<p>A server's, a team's and a group's <strong>Reached by</strong> count (on their lists) opens their own active rows.</p>
+<p>Access given in the last 60 days (a membership or a group's access given since) isn't listed yet. The VPN doesn't record which servers a connection went to, so "used" means connected, through any exit node. The days are the <code>vpn_access_review_days</code> setting (0: no review email); with no <code>site_email</code> set, nothing is sent.</p>
+<p>A server's and a group's <strong>Reached by</strong> count (on their lists) opens their own active rows.</p>
 
 <h3>Who sees it</h3>
-<p>Site admins and <strong>VPN: Administrators</strong> see every row. A team's security group sees its own team's rows, for the users it may see.</p>
+<p>Site admins and <strong>VPN: Administrators</strong> see every row. Anyone else sees the rows of the servers they may see (those they reach included), for the users they may see.</p>
 
 <h3>Telling users</h3>
-<p>Users are emailed when they can reach servers they couldn't before, once their access has settled: an hour after the last change, so adding someone to several teams sends one email listing every new server, with its VPN name and addresses and what to do with their devices (add one, or download again). No email is sent when one of their devices has already downloaded a config with every new server in it (they know; their other devices get the download reminder as they connect). Access added and taken away again within the hour sends nothing, and so does losing access alone (it's listed in the next email, if there is one). A disabled user, or one without an email address, isn't emailed. The wait is the <code>vpn_access_notice_minutes</code> setting on the <strong>Configurations</strong> screen (<strong>Maintenance › System › Configurations</strong>): 60 minutes, <code>0</code> for no emails.</p>
+<p>Users are emailed when they can reach servers they couldn't before, once their access has settled: an hour after the last change, so adding someone to several groups sends one email listing every new server, with its VPN name and addresses and what to do with their devices (add one, or download again). No email is sent when one of their devices has already downloaded a config with every new server in it (they know; their other devices get the download reminder as they connect). Access added and taken away again within the hour sends nothing, and so does losing access alone (it's listed in the next email, if there is one). A disabled user, or one without an email address, isn't emailed. The wait is the <code>vpn_access_notice_minutes</code> setting on the <strong>Configurations</strong> screen (<strong>Maintenance › System › Configurations</strong>): 60 minutes, <code>0</code> for no emails.</p>

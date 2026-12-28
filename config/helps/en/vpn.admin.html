@@ -6,38 +6,37 @@ icon: fa-user-shield
 access: signed_in
 hide_empty: true
 ---
-<p>The <strong>VPN</strong> menu holds what decides who reaches what: <strong>Teams</strong>, <strong>Servers</strong>, <strong>Access routes</strong> and <strong>Exit nodes</strong>. People are managed in <strong>Security</strong> (<a href="#help:vs.users">Users</a>, <a href="#help:vs.groups">Groups and members</a>).</p>
+<p>The <strong>VPN</strong> menu holds what users reach: <strong>Servers</strong> and <strong>Exit nodes</strong>. People are managed in <strong>Security</strong> (<a href="#help:vs.users">Users</a>, <a href="#help:vs.groups">Groups and members</a>), and who reaches which server is given to groups from the Servers screen.</p>
 
 <h3>The access model</h3>
-<p>Access always goes from a <strong>group</strong> to a <strong>team</strong>:</p>
-<pre>  user ─member of─▶ group ─access route─▶ team ─has─▶ servers</pre>
+<p>Access always goes from a <strong>security group</strong> to a <strong>server</strong>:</p>
+<pre>  user ─member of─▶ group ─access─▶ server</pre>
 <p>A user reaches a server when all of these hold:</p>
 <ul>
-<li>the user is enabled, and an enabled member of an enabled group;</li>
-<li>the group has an access route to the team that is enabled and within its start and expiry times;</li>
-<li>the team is enabled, and the server is enabled and in the team.</li>
+<li>the user is enabled, and an enabled member of an enabled group (a member of that group itself: being in a group under it doesn't count);</li>
+<li>the group has enabled <strong>access</strong> to that server;</li>
+<li>the server is enabled.</li>
 </ul>
-<p>There are no grants to a single user or a single server. To give one person one server, make a team holding that server and a group holding that person.</p>
-<p><strong>Seeing is not connecting.</strong> Permission grants decide what someone sees and manages in this app. Access routes decide what their devices can connect to. Being a site admin, or a group admin of <strong>VPN: Administrators</strong>, gives no tunnel access by itself: admins need to be in a group with an access route too.</p>
+<p>Access is a permission of its own, <em>access</em>, given to a group on one server: <strong>Add to security group</strong> on the server's menu gives it, <strong>Remove from security group</strong> takes it back, and the Servers list's <strong>Security groups</strong> column shows who has it. It's never given to a single user: to give one person one server, make a group holding that person.</p>
+<p><strong>Seeing is not connecting.</strong> The other permissions (read, update, ...) decide what someone sees and manages in this app; only access decides what their devices can connect to. Being a site admin, or in <strong>VPN: Administrators</strong>, gives no tunnel access by itself: admins need to be in a group with access to the server too. Members of a group do see the servers they reach (on <strong>Servers</strong>, and on Home under <strong>My access</strong>).</p>
 
 <h3>The groups</h3>
 <ul>
-<li><strong>VPN: Administrators</strong> (made when the app is set up) may manage every team, server and access route. Its group admins manage the groups under it, and their members.</li>
-<li><strong>VPN Team: &lt;team&gt;</strong>, one per team, made by <strong>Create security group</strong> on the team (see <a href="#help:vpn.teams">Teams</a>). Its members see the team, its servers and its access routes, see Home, and reach the team's servers.</li>
+<li><strong>VPN: Administrators</strong> (made when the app is set up) may manage every server and give access to it. Its group admins manage the groups under it, their members, and which servers those groups reach. It holds access on every server so that its group admins may give it, but that reaches nothing itself: only access on a server counts.</li>
+<li><strong>Security groups</strong> under it, one per set of people who reach the same servers ("VPN Team: Accounting", say). Their members reach the servers the group has access to, and see Home. A group given access gets the <code>dashboard</code> permission (Home) if it lacks it.</li>
 </ul>
-<p>To give someone access, add them to the team's group (<strong>Security › Groups</strong>, the group's <strong>Members</strong>). Their devices reach the new servers within a minute, once they download their config again. They're emailed what they can now reach an hour after your last change, one email for all of them. <strong>VPN › User access</strong> shows the result: who reaches which server, and through what (see <a href="#help:vpn.access">Who can reach what</a>).</p>
+<p>To give someone access, add them to a group that has it (<strong>Security › Groups</strong>, the group's <strong>Members</strong>). Their devices reach the new servers within a minute, once they download their config again. They're emailed what they can now reach an hour after your last change, one email for all of them. <strong>VPN › User access</strong> shows the result: who reaches which server, and through which group (see <a href="#help:vpn.access">Who can reach what</a>).</p>
 
 <h3>Setting up access, step by step</h3>
 <ol>
 <li><strong>Servers › New</strong>: each server users must reach, by its address, and a <strong>DNS name</strong> where a short name helps (see <a href="#help:vpn.servers">Servers</a> and <a href="#help:vpn.names">VPN names</a>).</li>
-<li><strong>Teams › New</strong>: a team, such as "Accounting", then add its servers on the team's <strong>Servers</strong> (see <a href="#help:vpn.teams">Teams</a>).</li>
-<li>On the team's menu, <strong>Create security group</strong>: the group "VPN Team: Accounting", with its access route to the team.</li>
-<li>Add the people to the group.</li>
+<li><strong>Security › Groups</strong>: a group under <em>VPN: Administrators</em>, such as "VPN Team: Accounting", and add the people to it.</li>
+<li>On <strong>Servers</strong>, mark its servers and choose <strong>Add to security group</strong> under <strong>Batch</strong> on the menu of one of them; pick the group.</li>
 <li>They add their devices and download their configs (see <a href="#help:vpn.connecting">Connecting your devices</a>).</li>
 </ol>
 
 <h3>How changes reach the exit nodes</h3>
-<p>Every exit node checks each minute whether anything that affects access has changed: a member added or removed, a route, a team, a server, a device. When something has, it rebuilds its WireGuard peers and its firewall rules within that minute. With several nodes, the change reaches the others through replication first. A node's <strong>Last synced</strong> and <strong>Sync error</strong> show how its last sync went (see <a href="#help:vpn.nodes">Exit nodes</a>).</p>
+<p>Every exit node checks each minute whether anything that affects access has changed: a member added or removed, access given or taken back, a server, a device. When something has, it rebuilds its WireGuard peers and its firewall rules within that minute. With several nodes, the change reaches the others through replication first. A node's <strong>Last synced</strong> and <strong>Sync error</strong> show how its last sync went (see <a href="#help:vpn.nodes">Exit nodes</a>).</p>
 <p>Taking access away works at once on the nodes: the firewall stops the traffic, whatever is in the user's config. Giving access needs the user's config to route the new servers, so they must download it again.</p>
 
 <h3>Keeping an eye on it</h3>
@@ -45,20 +44,18 @@ hide_empty: true
 <li><strong>Home</strong>: the exit nodes, each with the peers <strong>Connected</strong> to it now and the users' <strong>Devices</strong> among them; failed jobs, replication and its alerts (see <a href="#help:vpn.home">Home</a>). <strong>My devices</strong> there lists your own devices alone.</li>
 <li><strong>Devices</strong>: everyone's devices, for site admins. <strong>Owner</strong> sorts and searches them by owner, <strong>Mine</strong> in the advanced search keeps your own; <strong>Last connected</strong> shows each one's latest handshake and marks it stale, and <strong>Config</strong> says whose copies need downloading again (see <a href="#help:vpn.devices">Devices and tunnels</a>).</li>
 <li><strong>Usage</strong> on Home: users connected and each exit node's traffic, a day a bar over the last 30 days, for capacity and to see whether the VPN is used (see <a href="#help:vpn.home">Home</a>).</li>
-<li><strong>User access</strong> (<strong>VPN › User access</strong>): who reaches each server, through which group and team, their devices and when they last connected; for access reviews and clean-ups (see <a href="#help:vpn.access">Who can reach what</a>).</li>
+<li><strong>User access</strong> (<strong>VPN › User access</strong>): who reaches each server, through which group, their devices and when they last connected; for access reviews and clean-ups (see <a href="#help:vpn.access">Who can reach what</a>).</li>
 <li><strong>Connections</strong> (<strong>Devices › Connections</strong>): when each device and server behind NAT connected and disconnected, from where, and its traffic; <strong>Connected at</strong> in the advanced search finds what was connected at a moment (see <a href="#help:vpn.devices">Devices and tunnels</a>). Kept 90 days (<code>VPN_CONNECTION_DAYS</code>).</li>
 <li><strong>Housekeeping</strong>: every hour, owners are emailed a week and a day before a device expires, warned at 90 days without a connection, and the device disabled at 180 (in its audit trail; its owner can enable it again). The days are settings of the app (<code>VPN_STALE_DAYS</code>, <code>VPN_STALE_DISABLE_DAYS</code>).</li>
 <li><strong>Servers behind NAT</strong>: <strong>Tunnel up</strong> on the Servers list, an alert when a tunnel that worked goes down, and <strong>Tunnel check</strong> on a server's menu for what a tunnel lacks (see <a href="#help:vpn.nat">A network behind NAT</a>).</li>
 <li><strong>Servers with a Monitor</strong>: each exit node pings them, or connects to a TCP port, every minute; an alert when one stops answering a node (see <a href="#help:vpn.servers">Servers</a>).</li>
 <li><strong>Alerts</strong>: an exit node's WireGuard interface or VPN names resolver down, its sync failing, a server's tunnel down, a monitored server not answering: on Home and in <strong>Maintenance › Alerts</strong>, and emailed to the site's address (the <code>site_email</code> setting on the Configurations screen; none set: not emailed).</li>
-<li><strong>Access review</strong>: on the 1st of each month, an email to the same address listing the users with access who haven't connected for 60 days, the access routes nobody used, the routes expiring within a month and the servers nobody can reach (see <a href="#help:vpn.access">Who can reach what</a>).</li>
+<li><strong>Access review</strong>: on the 1st of each month, an email to the same address listing the users with access who haven't connected for 60 days, the security groups nobody used, and the servers nobody can reach (see <a href="#help:vpn.access">Who can reach what</a>).</li>
 </ul>
 
 <h3>The pages</h3>
 <ul>
-<li><a href="#help:vpn.teams">Teams</a></li>
 <li><a href="#help:vpn.servers">Servers</a></li>
-<li><a href="#help:vpn.access_routes">Access routes</a></li>
 <li><a href="#help:vpn.nodes">Exit nodes</a></li>
 <li><a href="#help:vpn.nat">A network behind NAT</a></li>
 </ul>

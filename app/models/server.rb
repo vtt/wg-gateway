@@ -2,29 +2,30 @@
 # allowed in its firewall, so a node reaches it at its own ipv4 / ipv6; one
 # behind NAT runs WireGuard as a peer of every node instead (its
 # wireguard_config), and is reached at its tunnel addresses on each, and the
-# networks behind it (its allowed_ips). It may be in teams (team_servers),
-# several or none: it's reached only through them, by the groups with an
-# access route to an enabled team it's in (in no team: by nobody).
+# networks behind it (its allowed_ips). Reached by the enabled, direct
+# members of the groups granted its own `access` permission on it
+# (VPNPermission: "Add to security group"; none: by nobody).
 #
 # A host on the network behind a server behind NAT may be a server of its
 # own, reached through that server's tunnel (via_server): its own address
 # inside the tunnel's networks (allowed_ips), reached there through every
 # node while that tunnel is up and enabled. Its own name (VPN names), its own
-# teams (a group may reach it without the rest of the network behind the
-# tunnel; the tunnel's own teams still reach every address in its networks,
-# this one too) and its own Monitor. One level: a server reached through
-# another has no tunnel of its own, and none is reached through it.
+# access grants (a group may reach it without the rest of the network behind
+# the tunnel; the tunnel's own groups still reach every address in its
+# networks, this one too) and its own Monitor. One level: a server reached
+# through another has no tunnel of its own, and none is reached through it.
 #
-# Read by the groups that may read one of its teams' links (a group granted
-# read on a team and below it: the gem passes grants down belongs_to, and a
-# server belongs to no team), as well as by its own grants (VPN:
-# Administrators: every server).
+# Read by its own grants (VPN: Administrators: every server), and by the
+# users who reach it (what My access lists them).
 class Server < ApplicationRecord
   scaffold :auditing
   include NodeSyncTrigger
 
-  has_many :team_servers, inverse_of: :server, dependent: :destroy
-  has_many :teams, through: :team_servers
+  # the gem's grants on it (access, read, ...): deleted with it, kept with it
+  # in the recycle bin, back when it's recovered
+  has_many :permissions, as: :item, class_name: 'VueScaffold::Permission', dependent: :destroy
+  # the groups whose members reach it (VPNPermission)
+  has_many :access_grants, -> { where(name: VPNPermission::ACCESS, permissible_self: true) }, as: :item, class_name: 'VueScaffold::Permission'
   has_one :wireguard_config, as: :configurable, dependent: :destroy # behind NAT only
   belongs_to :via_server, class_name: 'Server', optional: true, inverse_of: :reached_servers # reached through its tunnel
   has_many :reached_servers, class_name: 'Server', foreign_key: :via_server_id, inverse_of: :via_server, dependent: :restrict_with_error, validate: false
@@ -35,23 +36,16 @@ class Server < ApplicationRecord
   scope :with_destinations, -> { includes(wireguard_config: :wireguard_peers, via_server: { wireguard_config: :wireguard_peers }) }
   # the servers whose own address overlaps network (a CIDR)
   scope :addressed_in, ->(network) { where('servers.ipv4 && CAST(:network AS inet) OR servers.ipv6 && CAST(:network AS inet)', network: network.to_s) }
-  # the servers a user may reach now: in an enabled team one of their
-  # groups has an active route to
-  scope :accessible_by, lambda { |user|
-    teams = Team.enabled.where(id: AccessRoute.active.granted_to(user).select(:team_id))
-    enabled.where(id: TeamServer.where(team_id: teams.select(:id)).select(:server_id))
-  }
+  # the servers a user may reach now: enabled, granted to an enabled group
+  # they're an enabled, direct member of (VPNPermission)
+  scope :accessible_by, ->(user) { enabled.where(id: VueScaffold::Permission.access_granted_to(user).select(:item_id)) }
 
-  # the grants, plus the servers of the team links the user may read (the
-  # same permission): a team's group reads its servers
+  # the grants, plus the servers the user reaches (My access lists them too)
   def self.authorized_query(user, permission = 'read', options = {})
     query = super
     return query unless permission.to_s == 'read' && WireguardConfig.signed_in?(user) && !WireguardConfig.acting(user).admin?
 
-    links = TeamServer.authorized_query(user, permission)
-    return query if VueScaffold.denied_query?(links)
-
-    theirs = unscoped.where(id: links.select(:server_id))
+    theirs = unscoped.where(id: accessible_by(WireguardConfig.acting(user)).select(:id))
     VueScaffold.denied_query?(query) ? theirs : query.or(theirs)
   end
 
@@ -125,6 +119,16 @@ class Server < ApplicationRecord
   # the Servers list's Tunnel up column (a server behind NAT; one reached
   # through it, its tunnel's state, "through <it>: ...")
   module ScaffoldColumns
+    # the groups granted access, by name (a disabled grant or group: marked);
+    # the page's servers' at once
+    def server_security_groups_column(record, _config)
+      @server_groups ||= VueScaffold::Permission.access_grants.where(item_id: Array(@records).map(&:id) | [ record.id ]).joins(:group)
+                                                .order('groups.name').pluck(:item_id, 'groups.name', Arel.sql('permissions.enabled AND groups.enabled'))
+                                                .group_by(&:first)
+      names = @server_groups.fetch(record.id, []).map { |_, name, on| on ? name : "#{name} (disabled)" }
+      { value: names.join(', '), sort_value: names.join(', ').downcase }
+    end
+
     def server_tunnel_status_column(record, _config)
       if (via = record.via_server)
         cell = server_tunnel_status_column(via, _config)
@@ -155,7 +159,8 @@ class Server < ApplicationRecord
         { name: 'vpn', label: 'VPN', icon: 'fa-network-wired', order: 100 }, # (site admins, and the groups granted these models)
         { name: 'vpn.servers', parent: 'vpn', label: 'Servers', icon: 'fa-server', order: 10 }
       ],
-      list: { columns: %i[name team_servers enabled ipv4 ipv6 dns_name description wireguard_config via_server tunnel_status monitor access_paths] },
+      permissions: [ VPNPermission::ACCESS ], # (who reaches it: VPNPermission)
+      list: { columns: %i[name security_groups enabled ipv4 ipv6 dns_name description wireguard_config via_server tunnel_status monitor access_paths] },
       create: { columns: %i[name description enabled ipv4 ipv6 via_server dns_name monitor monitor_port] },
       columns: {
         via_server: { label: 'Reached through', description: 'A host on the network behind a server behind NAT: that server, whose tunnel reaches it. ' \
@@ -165,22 +170,25 @@ class Server < ApplicationRecord
                    options: { select: { 'ping' => 'Ping', 'tcp' => 'TCP port' } } },
         monitor_port: { label: 'Monitor port', description: 'TCP only: a port it accepts connections on from the exit nodes (22, 443)' },
         dns_name: { label: 'DNS name', description: "Short, for VPN names: alex-home is reached as alex-home.#{Rails.application.config.x.vpn.dns_zone} (or alex-home alone) on the devices that use them. Blank: no name" },
-        team_servers: { label: 'Teams', description: 'The teams it is in: their routes reach it' },
+        security_groups: { label: 'Security groups', description: 'The groups granted access to it: their enabled members reach it (Add to / Remove from security group)' },
         wireguard_config: { label: 'Tunnel (behind NAT)' },
-        access_paths: { label: 'Reached by', description: 'The ways users reach it now (VPN › User access): each user, through each group and team; the count opens them' },
+        access_paths: { label: 'Reached by', description: 'The ways users reach it now (VPN › User access): each user, through each group; the count opens them' },
         tunnel_status: { label: 'Tunnel up', description: "Behind NAT: its tunnel to each exit node, down when no handshake for #{TUNNEL_DOWN_AFTER.inspect}" }
       },
       # (its context menu: a tunnel for a server behind NAT; the column links
       # to an existing one only, so a new one is made here, then edited there)
       actions: {
-        # (one row or the marked ones: a form picking the team; already in it: skipped)
-        add_to_team: { type: :member, batch: true, label: 'Add to team', icon: 'fa-sitemap' },
+        # (one row or the marked ones: a form picking the group; access
+        # granted already: skipped)
+        add_to_group: { type: :member, batch: true, label: 'Add to security group', icon: 'fa-users' },
+        # (the grants of the group picked on them taken back)
+        remove_from_group: { type: :member, batch: true, label: 'Remove from security group', icon: 'fa-user-minus' },
         add_tunnel: { type: :member, label: 'Add tunnel (behind NAT)', icon: 'fa-network-wired', confirm: true, hidden: true,
                       confirm_text: 'Add a WireGuard tunnel for this server? It connects out to every exit node; set the networks behind it (allowed IPs) with Edit tunnel afterwards.' },
         # (the column's link opens the tunnel's Show only: its form from here)
         edit_tunnel: { type: :member, label: 'Edit tunnel (behind NAT)', icon: 'fa-network-wired', hidden: true },
         # (its config, for the server itself: whoever reaches the server, through
-        # its team; a zip, one .conf per exit node, as a device's Download all)
+        # a group of theirs; a zip, one .conf per exit node, as a device's Download all)
         download_tunnel: { type: :member, client: 'download_when_ready', label: 'Download tunnel', icon: 'fa-file-archive', hidden: true },
         download_tunnel_ready: { type: :member, menu: false, hidden: true },
         # (what its tunnel lacks, step by step: never connected, or down on a node)
@@ -191,10 +199,23 @@ class Server < ApplicationRecord
     }
   end
 
-  # (offered to whoever may put servers in teams, on the servers they may read;
-  # each link checked again as any TeamServer create)
-  def self.add_to_team_authorized_for?(user, record = nil, options = {})
-    TeamServer.authorized_for?(user, 'create') && (record.nil? || record.authorized_for?(user, 'read'))
+  # (offered to whoever may grant permissions to some group, on the servers
+  # they may read; each grant checked again as any permission's create)
+  def self.add_to_group_authorized_for?(user, record = nil, options = {})
+    grant_groups(user).exists? && (record.nil? || record.authorized_for?(user, 'read'))
+  end
+
+  # (the same: each grant checked again as any permission's delete)
+  def self.remove_from_group_authorized_for?(...) = add_to_group_authorized_for?(...)
+
+  # the groups user may grant to: site admins any but Anonymous, group
+  # admins those below the groups they administer (the gem's rule)
+  def self.grant_groups(user)
+    return VueScaffold::Group.none unless WireguardConfig.signed_in?(user)
+
+    user = WireguardConfig.acting(user)
+    groups = VueScaffold::Group.unscoped.where.not(id: VueScaffold::Models::Group::ANONYMOUS_ID)
+    user.admin? ? groups : groups.where(id: user.subordinate_group_ids)
   end
 
   # (offered on a server with no tunnel yet, to whoever may make one: site admins)
@@ -222,7 +243,7 @@ class Server < ApplicationRecord
   end
 
   # (on a server they may read, to whoever may see some user: site admins,
-  # a team's security group for its own servers and the users they see)
+  # a group admin for the servers they read and the users they see)
   def self.access_check_authorized_for?(user, record = nil, options = {})
     return false unless WireguardConfig.signed_in?(user)
     return false if VueScaffold.denied_query?(VueScaffold::User.authorized_query(user, 'read'))
@@ -282,29 +303,35 @@ class Server < ApplicationRecord
       respond(@json, result.status)
     end
 
-    # GET: the form picking the team (or its select, searched or paged); POST:
-    # the servers put in it (its row, or the marked rows the form carries)
-    def action_add_to_team
-      ids = @record ? [ @record.id ] : Array(params['_batch_']).filter_map { it['id'] if it.respond_to?(:key?) }.presence || Array(params['server_ids'])
-      servers = Server.where(id: ids).select { @model.add_to_team_authorized_for?(@user, it) }
-      return unauthorized if servers.empty?
-      return add_to_team_panel(servers) unless @verb == 'POST'
+    # GET: the form picking the group (or its select, searched or paged);
+    # POST: access granted to it on the servers (its row, or the marked
+    # rows the form carries): an `access` permission on each
+    def action_add_to_group
+      servers = group_action_servers(:add_to_group_authorized_for?) or return unauthorized
+      return group_action_panel(servers, 'add_to_group') unless @verb == 'POST'
 
-      team = Team.find_by(id: params['team_id'])
-      unless team&.authorized_for?(@user, 'read')
-        @json['errors'] = { 'team_id' => [ 'Pick a team' ] }
-        return respond(@json, :not_acceptable)
+      group = @model.grant_groups(@user).find_by(id: params['group_id']) or return group_action_refused
+      added = servers.reject { group.permissions.exists?(name: VPNPermission::ACCESS, item_type: 'Server', item_id: it.id) }.select do |server|
+        grant = VueScaffold::Permission.new(group:, name: VPNPermission::ACCESS, item: server, permissible_self: true, enabled: true,
+                                            description: "Reaches #{server.name}")
+        grant.authorized_for?(@user, 'create') && grant.save
       end
-      added = servers.reject { team.team_servers.exists?(server_id: it.id) }.select do |server|
-        link = TeamServer.new(team:, server:)
-        link.authorized_for?(@user, 'create') && link.save
+      group_action_done('Add to security group', "Added to #{group.name}", added, servers)
+    end
+
+    # GET: the form picking the group, of those granted access on them;
+    # POST: their grants taken back
+    def action_remove_from_group
+      servers = group_action_servers(:remove_from_group_authorized_for?) or return unauthorized
+      return group_action_panel(servers, 'remove_from_group') unless @verb == 'POST'
+
+      group = @model.grant_groups(@user).find_by(id: params['group_id']) or return group_action_refused
+      grants = VueScaffold::Permission.unscoped.where(group:, name: VPNPermission::ACCESS, item_type: 'Server', item_id: servers.map(&:id)).index_by(&:item_id)
+      removed = servers.select do |server|
+        grant = grants[server.id]
+        grant&.authorized_for?(@user, 'delete') && grant.destroy
       end
-      kept = servers.size - added.size
-      @status = "Added to #{team.name}: #{added.size} server#{'s' unless added.size == 1}#{" (#{kept} already in it or not allowed)" if kept.positive?}"
-      @json['_message_'] = { label: 'Add to team', text: ERB::Util.html_escape(@status), css_class: added.any? ? 'is-success' : 'is-info' }
-      @json['_refresh_'] = true # (their Teams column)
-      @json['_unmark_'] = true
-      respond(@json, added.any? ? :created : :ok)
+      group_action_done('Remove from security group', "Removed from #{group.name}", removed, servers)
     end
 
     def action_add_tunnel
@@ -322,28 +349,57 @@ class Server < ApplicationRecord
 
     private
 
-    # the team picked from those the user may read (the gem's select,
-    # searched and paged); the servers named, and carried by the button
-    def add_to_team_panel(servers)
+    # its row, or the marked ones (the form carries their ids), those the
+    # user may act on; nil: none
+    def group_action_servers(rule)
+      ids = @record ? [ @record.id ] : Array(params['_batch_']).filter_map { it['id'] if it.respond_to?(:key?) }.presence || Array(params['server_ids'])
+      Server.where(id: ids).select { @model.public_send(rule, @user, it) }.presence
+    end
+
+    def group_action_refused
+      @json['errors'] = { 'group_id' => [ 'Pick a group' ] }
+      respond(@json, :not_acceptable)
+    end
+
+    def group_action_done(label, done, changed, servers)
+      kept = servers.size - changed.size
+      skipped = label.start_with?('Add') ? 'access granted already or not allowed' : 'no access granted or not allowed'
+      @status = "#{done}: #{changed.size} server#{'s' unless changed.size == 1}#{" (#{kept} #{skipped})" if kept.positive?}"
+      @json['_message_'] = { label:, text: ERB::Util.html_escape(@status), css_class: changed.any? ? 'is-success' : 'is-info' }
+      @json['_refresh_'] = true # (their Security groups column)
+      @json['_unmark_'] = true
+      respond(@json, changed.any? ? :created : :ok)
+    end
+
+    # the group picked (the gem's select, searched and paged): to add, any
+    # the user may grant to; to remove, those granted access on these
+    # servers; the servers named, and carried by the button
+    def group_action_panel(servers, action)
       refreshed = params['_refresh_'].is_a?(String) ? (JSON.parse(params['_refresh_']) rescue {}) : {}
-      team_id = refreshed['team'].then { it['value'] if it.is_a?(Hash) }
+      group_id = refreshed['group'].then { it['value'] if it.is_a?(Hash) }
       options = refreshed.transform_values { it.is_a?(Hash) ? it : {} }
-      choices = select_records(Team, Team.authorized_query(@user), value: team_id,
-                                     search: select_search({ search: options.transform_values { it['search'] }.compact }, 'team_id'),
-                                     offset: select_offset({ offset: options.transform_values { it['offset'] }.compact }, 'team_id'))
+      adding = action == 'add_to_group'
+      groups = @model.grant_groups(@user)
+      groups = groups.where(id: VueScaffold::Permission.access_grants.where(item_id: servers.map(&:id)).select(:group_id)) unless adding
+      choices = select_records(VueScaffold::Group, groups, value: group_id,
+                                                   search: select_search({ search: options.transform_values { it['search'] }.compact }, 'group_id'),
+                                                   offset: select_offset({ offset: options.transform_values { it['offset'] }.compact }, 'group_id'))
       names = servers.map(&:name).sort
-      team = { 'batched' => nil, 'column' => 'team', 'label' => 'Team', 'value' => team_id, 'ui' => 'select',
-               'options' => { 'description' => 'Its routes reach these servers too', 'required' => true, 'error' => nil, 'input' => false }.merge(choices).merge('column' => 'team_id'), 'validated' => true }
+      group = { 'batched' => nil, 'column' => 'group', 'label' => 'Security group', 'value' => group_id, 'ui' => 'select',
+                'options' => { 'description' => adding ? 'Its enabled members reach these servers' : 'Its members no longer reach these servers through it',
+                               'required' => true, 'error' => nil, 'input' => false }.merge(choices).merge('column' => 'group_id'), 'validated' => true }
       list = { 'batched' => nil, 'column' => 'servers', 'label' => 'Servers', 'value' => names.join(', '), 'ui' => 'string',
                'options' => { 'description' => nil, 'required' => false, 'error' => nil, 'input' => false, 'column' => 'servers', 'readonly' => true }, 'validated' => true }
-      path = @record ? @model.vs_member_path('add_to_team', id: @record.id) : @model.vs_member_path('add_to_team', id: 0)
+      path = @model.vs_member_path(action, id: @record&.id || 0)
       only = form_only
+      what = names.size == 1 ? names.first : "#{names.size} servers"
       @json['_panel_'] = {
         id: @record&.id, model: @model.name, path:, refresh_params: { server_ids: servers.map(&:id) },
-        buttons: [ { label: I18n.t('scaffold.buttons.add', default: 'Add'), method: 'POST', url: path, primary: true, params: { server_ids: servers.map(&:id) } },
+        buttons: [ { label: adding ? I18n.t('scaffold.buttons.add', default: 'Add') : I18n.t('scaffold.buttons.remove', default: 'Remove'),
+                     method: 'POST', url: path, primary: true, params: { server_ids: servers.map(&:id) } },
                    { label: I18n.t('scaffold.buttons.cancel'), cancel: true } ],
-        components: [ team, list ].select { only.nil? || only.include?(it['column']) },
-        label: names.size == 1 ? "Add #{names.first} to a team" : "Add #{names.size} servers to a team", groups: []
+        components: [ group, list ].select { only.nil? || only.include?(it['column']) },
+        label: adding ? "Add #{what} to a security group" : "Remove #{what} from a security group", groups: []
       }
       respond(@json, :ok)
     end
@@ -353,7 +409,7 @@ class Server < ApplicationRecord
   # [ [ :ok, :fail, :warn or :info, the step, a hint (HTML) or nil ] ]. The
   # server, its tunnel, its downloaded copy (each node's, its settings: the
   # app records each download), then each exit node's handshake, and its
-  # teams (connected, but reached by nobody). nil without a tunnel.
+  # security groups (connected, but reached by nobody). nil without a tunnel.
   def tunnel_checklist(now = Time.current)
     config = wireguard_config or return nil
     h = ->(text) { ERB::Util.h(text) }
@@ -417,8 +473,9 @@ class Server < ApplicationRecord
                end
     end
 
-    steps << (teams.any? ? [ :ok, "In #{teams.map(&:name).sort.join(', ')}", nil ]
-                         : [ :warn, 'In no team: connected or not, nobody reaches it', 'Choose <strong>Add to team</strong> on its menu.' ])
+    groups = VueScaffold::Group.where(id: access_grants.where(enabled: true).select(:group_id)).where(enabled: true).order(:name).pluck(:name)
+    steps << (groups.any? ? [ :ok, "Reached through #{groups.join(', ')}", nil ]
+                          : [ :warn, 'No security group has access: connected or not, nobody reaches it', 'Choose <strong>Add to security group</strong> on its menu.' ])
     steps
   end
 

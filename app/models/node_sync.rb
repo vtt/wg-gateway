@@ -11,14 +11,14 @@
 #   peers. A peer disabled, expired, or whose user or server is disabled is
 #   left out, so syncconf removes it;
 # - the access list, an nftables table of its own (inet <if>: wg-vpn0 is
-#   vpn_wg_vpn0), replaced whole and atomically by `nft -f`: for each team,
-#   a set of its devices' addresses and one of its destinations
-#   (Node#team_access), and a rule each way: a device's packet to a
-#   destination of a team that holds both, and the replies (no blanket
+#   vpn_wg_vpn0), replaced whole and atomically by `nft -f`: for each group
+#   granted access, a set of its members' devices' addresses and one of its
+#   destinations (Node#group_access), and a rule each way: a device's packet
+#   to a destination of a group that holds both, and the replies (no blanket
 #   "established" rule: a grant taken away cuts its open connections too).
 #   It runs before iptables' FORWARD (priority filter - 10), drops
 #   everything else to or from the interface, and marks what it lets through
-#   (FORWARD_MARK). It grows as devices + servers per team, not as their
+#   (FORWARD_MARK). It grows as devices + servers per group, not as their
 #   product: one iptables rule per (device, destination) outgrew the netlink
 #   message an unprivileged container may send (sendmsg: Message too long);
 # - iptables (and ip6tables), in chains of its own, replaced whole and
@@ -376,17 +376,17 @@ class NodeSync
 
   # The access list, for nft -f: the table made if missing, then deleted and
   # made again, in one transaction (its sets and chain replaced whole). Two
-  # sets per team and family, the team's devices (their addresses here) and
-  # its destinations, and a rule each way: a device in a team's set may reach
-  # a destination in that team's (Node#team_access). No blanket "established"
-  # rule: each team lets its own connections through, both ways, so a grant
+  # sets per group and family, the group's devices (their addresses here) and
+  # its destinations, and a rule each way: a device in a group's set may reach
+  # a destination in that group's (Node#group_access). No blanket "established"
+  # rule: each group lets its own connections through, both ways, so a grant
   # taken away cuts the ones still open at the next sync (their next packet
   # is dropped), not only new ones. ICMP errors about a connection (RELATED:
   # from a router on the way, e.g. a path MTU's) carry no data and come back
   # to any peer.
   #
   # The node itself (input) is not on that way: iptables' input chain drops
-  # what comes from the devices (rules). A team reaches it only at an address
+  # what comes from the devices (rules). A group reaches it only at an address
   # one of its servers has on its own (a third set: the node's LAN address for
   # SSH, say), never through a network it routes: a 10.0.0.0/16 or a
   # 0.0.0.0/0 opens the servers behind the node, not the node's own services
@@ -401,22 +401,22 @@ class NodeSync
               %(oifname "#{interface}" meta l4proto { icmp, ipv6-icmp } ct state related #{accept}) ]
     families.each do |family|
       ip, type = family == 4 ? %w[ip ipv4_addr] : %w[ip6 ipv6_addr]
-      team_access.each_with_index do |access, index|
+      group_access.each_with_index do |access, index|
         sources = access.sources.select { family == 4 ? it.ipv4? : it.ipv6? }.map(&:to_s).sort
         destinations = widest(access.destinations, family)
         next if sources.empty? || destinations.empty?
 
-        devices, reached = "t#{index}_devices#{family}", "t#{index}_reached#{family}"
+        devices, reached = "g#{index}_devices#{family}", "g#{index}_reached#{family}"
         sets << nft_set(devices, type, sources)
         sets << nft_set(reached, type, destinations, interval: true)
-        comment = %(comment "#{access.team.name.gsub(/[^\w .:@-]/, '_')[0, 100]}")
+        comment = %(comment "#{access.group.name.gsub(/[^\w .:@-]/, '_')[0, 100]}")
         chain << %(iifname "#{interface}" #{ip} saddr @#{devices} #{ip} daddr @#{reached} #{accept} #{comment}) # the device's way: it starts them
         chain << %(oifname "#{interface}" ct state established,related #{ip} daddr @#{devices} #{ip} saddr @#{reached} #{accept} #{comment}) # the replies
         own = hosts(access.destinations, family)
         next if own.empty?
 
-        sets << nft_set("t#{index}_hosts#{family}", type, own)
-        input << %(iifname "#{interface}" #{ip} saddr @#{devices} #{ip} daddr @t#{index}_hosts#{family} #{accept} #{comment}) # the node itself, at a server's own address
+        sets << nft_set("g#{index}_hosts#{family}", type, own)
+        input << %(iifname "#{interface}" #{ip} saddr @#{devices} #{ip} daddr @g#{index}_hosts#{family} #{accept} #{comment}) # the node itself, at a server's own address
       end
     end
     chain.push(%(iifname "#{interface}" drop), %(oifname "#{interface}" drop))
@@ -463,7 +463,7 @@ class NodeSync
 
   private
 
-  def team_access = @team_access ||= node.team_access
+  def group_access = @group_access ||= node.group_access
 
   def nft_set(name, type, elements, interval: false)
     flags = ' flags interval;' if interval

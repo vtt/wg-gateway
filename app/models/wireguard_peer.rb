@@ -8,7 +8,7 @@
 # WireGuard config (WireguardPeersController#download, the row's Download).
 # A device's private key goes to its owner only, never to a site admin. A
 # server behind NAT's tunnels: to whoever reaches the server (their groups'
-# routes to its team), and to site admins.
+# access grants), and to site admins.
 class WireguardPeer < ApplicationRecord
   scaffold :private, :auditing
 

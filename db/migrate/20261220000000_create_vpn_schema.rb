@@ -1,10 +1,5 @@
 # The VPN's own tables, a WireGuard hub-and-spoke network:
 #
-#   teams              servers grouped (a team's, a site's): access is granted
-#                      to a whole team (every server in it, those added later
-#                      too) or to one server
-#   team_servers       which servers are in which teams: a server may be in
-#                      several teams, or none
 #   servers            the resources users reach. Every exit node's public
 #                      address is allowed in their firewalls, so any node
 #                      reaches a server at its own ipv4 / ipv6; a server
@@ -28,10 +23,13 @@
 #   access_notices     what each user was last told they reach (an email when
 #                      it changes, an hour after the last change)
 #   access_paths       (a view) every way a user reaches a server
-#   access_routes      which users reach which servers: a grant of one team
-#                      (every server in it) to one group (its enabled
-#                      members): a user reaches a server only through a
-#                      group, and only through a team the server is in
+#
+# Who reaches which servers is no table of its own: vue_scaffold's
+# permissions (admin.permissions), Server's own `access` permission, granted
+# to a group on one server ("Add to security group" on Servers). A user
+# reaches a server only as an enabled, direct member of an enabled group
+# holding an enabled `access` on that server (permissible_self): never
+# through a child group, a model-wide grant (on every server) or `read`.
 #
 # How access is enforced: a node's iptables rules allow, for each user peer's
 # tunnel addresses, only the addresses of the servers its user was granted
@@ -41,9 +39,9 @@
 # a user's peer is given no allowed_ips beyond them (a check below). The
 # AllowedIPs in a user's download are the same routes, for routing only.
 #
-# vue_scaffold's permissions (admin.permissions) stay for administration only:
-# who may manage servers, nodes and their access_routes (a team admin, its
-# team's servers), not who may reach them.
+# vue_scaffold's other permissions (read, update, ...) stay for
+# administration only: who may see and manage servers and nodes, not who
+# may reach them.
 #
 # Keys are secrets: private_key and preshared_key hold Active Record
 # encryption's ciphertext (text) and are kept out of the audit trail
@@ -58,17 +56,6 @@ class CreateVPNSchema < ActiveRecord::Migration[8.1]
 
   def change
     uuidv7 = VueScaffold::AuditPartitions.uuidv7_sql(connection)
-
-    create_table :teams, id: :uuid, default: -> { uuidv7 } do |t|
-      t.string :name, null: false
-      t.string :description
-      t.boolean :enabled, null: false, default: true # off: none of its servers is reached
-      t.integer :lock_version, null: false, default: 0
-      t.jsonb :__vs_data__, null: false, default: {} # who created / updated it (VueScaffold::Auditable)
-      t.timestamps null: false
-    end
-    add_index :teams, :name, unique: true
-    add_index :teams, :enabled
 
     create_table :servers, id: :uuid, default: -> { uuidv7 } do |t|
       t.string :name, null: false
@@ -98,19 +85,6 @@ class CreateVPNSchema < ActiveRecord::Migration[8.1]
     add_index :servers, :updated_at
     add_index :servers, :ipv4
     add_index :servers, :ipv6
-
-    # a server in a team: a server may be in several teams (or none), and a
-    # team route reaches every server in it
-    create_table :team_servers, id: :uuid, default: -> { uuidv7 } do |t|
-      t.references :team, type: :uuid, null: false, index: false, foreign_key: { on_delete: :cascade }
-      t.references :server, type: :uuid, null: false, index: true, foreign_key: { on_delete: :cascade }
-      t.integer :lock_version, null: false, default: 0
-      t.jsonb :__vs_data__, null: false, default: {} # who created / updated it (VueScaffold::Auditable)
-      t.timestamps null: false
-    end
-    add_index :team_servers, %i[team_id server_id], unique: true # (once a pair; a team's servers)
-    add_index :team_servers, :created_at
-    add_index :team_servers, :updated_at
 
     create_table :nodes, id: :uuid, default: -> { uuidv7 } do |t|
       t.string :name, null: false
@@ -262,30 +236,6 @@ class CreateVPNSchema < ActiveRecord::Migration[8.1]
     add_index :wireguard_sessions, :created_at
     add_index :wireguard_sessions, :updated_at
 
-    # a grant: one team (every server in it, those added later too) to one
-    # group (vue_scaffold's: its enabled members); a deleted team or group
-    # takes its routes
-    create_table :access_routes, id: :uuid, default: -> { uuidv7 } do |t|
-      t.references :team, type: :uuid, null: false, index: false, foreign_key: { on_delete: :cascade }
-      t.uuid :group_id, null: false
-      t.boolean :enabled, null: false, default: true
-      t.string :description                          # why it was granted (a ticket, a project)
-      t.datetime :starts_at                          # none: from now
-      t.datetime :expires_at                         # none: until revoked
-      t.integer :lock_version, null: false, default: 0
-      t.jsonb :__vs_data__, null: false, default: {} # who created / updated it (VueScaffold::Auditable)
-      t.timestamps null: false
-
-      t.check_constraint 'expires_at IS NULL OR starts_at IS NULL OR expires_at > starts_at', name: 'access_routes_period'
-    end
-    add_index :access_routes, %i[team_id group_id], unique: true # (one route a pair; a team's routes)
-    add_index :access_routes, :group_id # a user's servers (their groups')
-    add_foreign_key :access_routes, "#{platform_schema}.groups", column: :group_id, on_delete: :cascade
-    add_index :access_routes, :enabled
-    add_index :access_routes, :expires_at
-    add_index :access_routes, :created_at
-    add_index :access_routes, :updated_at
-
     # each exit node's usage, an hour a row (NodeUsage: Home's Usage): the
     # traffic through it in that hour (every tunnel's, devices' and servers'
     # behind NAT) and the most devices and servers connected at once;
@@ -321,9 +271,10 @@ class CreateVPNSchema < ActiveRecord::Migration[8.1]
     add_index :access_notices, :created_at
     add_index :access_notices, :updated_at
 
-    # every way a user reaches a server (AccessPath, VPN › Access): through
-    # one group's access route to one team the server is in, with what stops
-    # it if anything does (the rules the exit nodes apply: AccessRoute,
+    # every way a user reaches a server (AccessPath, VPN › User access):
+    # through one group's access grant on the server (vue_scaffold's
+    # permissions: Server's own `access`, on that one server), with what
+    # stops it if anything does (the rules the exit nodes apply:
     # Server.accessible_by). A view: each node's own, over the replicated
     # tables (replication leaves views alone)
     reversible do |dir|
@@ -335,25 +286,20 @@ class CreateVPNSchema < ActiveRecord::Migration[8.1]
   ACCESS_PATHS_VIEW = lambda do |schema|
     <<~SQL
       CREATE VIEW access_paths AS
-      SELECT md5(r.id::text || m.user_id::text || ts.server_id::text)::uuid AS id,
-             m.user_id, ts.server_id, r.team_id, r.group_id, r.id AS access_route_id,
-             r.starts_at, r.expires_at,
+      SELECT md5(p.id::text || m.user_id::text)::uuid AS id,
+             m.user_id, p.item_id AS server_id, p.group_id, p.id AS permission_id,
              CASE WHEN NOT u.enabled THEN 'user disabled'
                   WHEN NOT m.enabled THEN 'membership disabled'
                   WHEN NOT g.enabled THEN 'group disabled'
-                  WHEN NOT r.enabled THEN 'route disabled'
-                  WHEN r.starts_at > (now() AT TIME ZONE 'UTC') THEN 'not started'
-                  WHEN r.expires_at <= (now() AT TIME ZONE 'UTC') THEN 'expired'
-                  WHEN NOT t.enabled THEN 'team disabled'
+                  WHEN NOT p.enabled THEN 'access disabled'
                   WHEN NOT s.enabled THEN 'server disabled'
                   ELSE 'active' END AS status
-      FROM access_routes r
-      JOIN #{schema}.groups g ON g.id = r.group_id
-      JOIN #{schema}.memberships m ON m.group_id = r.group_id
+      FROM #{schema}.permissions p
+      JOIN #{schema}.groups g ON g.id = p.group_id
+      JOIN #{schema}.memberships m ON m.group_id = p.group_id
       JOIN #{schema}.users u ON u.id = m.user_id
-      JOIN teams t ON t.id = r.team_id
-      JOIN team_servers ts ON ts.team_id = r.team_id
-      JOIN servers s ON s.id = ts.server_id
+      JOIN servers s ON s.id = p.item_id
+      WHERE p.name = 'access' AND p.item_type = 'Server' AND p.permissible_self
     SQL
   end
 

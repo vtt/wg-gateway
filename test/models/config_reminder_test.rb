@@ -12,8 +12,8 @@ class ConfigReminderTest < ActiveSupport::TestCase
     @hub = Node.create!(name: 'hub1', endpoint: 'hub1.example.org', tunnel_ipv4: '10.10.0.0/24')
     @alice = VueScaffold::User.create!(login: 'alice', name: 'Alice', email: 'alice@example.invalid')
     @web = Server.create!(name: 'web', ipv4: '203.0.113.5')
-    @team = Team.create!(name: 'web', servers: [ @web ])
-    AccessRoute.create!(team: @team, group: group_of(@alice))
+    @group = group_of(@alice)
+    grant_access(@group, @web)
     @laptop = @alice.wireguard_configs.create!(name: 'laptop')
     @peer = @laptop.wireguard_peers.find_by!(node: @hub)
     @handshake = 2.minutes.ago.to_i
@@ -45,14 +45,14 @@ class ConfigReminderTest < ActiveSupport::TestCase
     assert_nil @peer.reload.missing
     assert_no_emails { connect }
 
-    @team.servers << Server.create!(name: 'db', ipv4: '203.0.113.7')
+    grant_access(@group, Server.create!(name: 'db', ipv4: '203.0.113.7'))
     assert_equal [ '203.0.113.7/32' ], @peer.reload.missing
     assert_emails(1) { connect }
     assert_match 'more servers', ActionMailer::Base.deliveries.last.text_part.body.to_s
     assert_match 'db', ActionMailer::Base.deliveries.last.text_part.body.to_s
     assert_no_emails { connect }
 
-    @team.servers << Server.create!(name: 'cache', ipv4: '203.0.113.8') # (another change: another reminder)
+    grant_access(@group, Server.create!(name: 'cache', ipv4: '203.0.113.8')) # (another change: another reminder)
     assert_emails(1) { connect }
 
     @peer.record_download!(@peer.reload.routes) # (downloaded again: current)
@@ -62,7 +62,7 @@ class ConfigReminderTest < ActiveSupport::TestCase
 
   test 'access taken away: no reminder (the node blocks it, the device works)' do
     @peer.record_download!(@peer.routes)
-    @team.servers.delete(@web)
+    @group.permissions.find_by!(name: VPNPermission::ACCESS, item_id: @web.id).destroy
     assert_nil @peer.reload.missing
     assert_no_emails { connect }
   end

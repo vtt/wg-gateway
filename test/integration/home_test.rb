@@ -7,13 +7,11 @@ class HomeTest < ScaffoldTestCase
 
   setup do
     @hub1 = Node.create!(name: 'hub1', endpoint: 'hub1.example.org', tunnel_ipv4: '10.10.0.0/24', ipv4: '198.51.100.1')
-    @team = Team.create!(name: 'portal')
-    @web = Server.create!(name: 'web', teams: [ @team ], ipv4: '203.0.113.5')
+    @web = Server.create!(name: 'web', ipv4: '203.0.113.5')
     @john = VueScaffold::User.create!(login: 'john', name: 'John', email: 'john@example.invalid', password: PASSWORD)
     @admin = VueScaffold::User.create!(login: 'root', name: 'Root', email: 'root@example.invalid', password: PASSWORD, admin: true)
-    @johns = group_of(@john)
-    @johns.permissions.create!(Team.dashboard_permission_attributes)
-    AccessRoute.create!(team: @team, group: @johns)
+    @johns = group_of(@john, name: 'portal')
+    grant_access(@johns, @web) # (the dashboard with it)
     @phone = @john.wireguard_configs.create!(name: 'phone')
   end
 
@@ -80,16 +78,20 @@ class HomeTest < ScaffoldTestCase
     assert_empty widget(dashboard(@admin), 'alerts')
   end
 
-  test 'My access: only through the user\'s groups (a site admin reading every record reaches nothing by it), each server with the teams that grant it' do
-    Team.create!(name: 'billing', servers: [ @web ]) # (web in a second team, none of John's groups routed to it)
+  test 'My access: only through the user\'s groups (a site admin reading every record reaches nothing by it), each server with the groups that grant it' do
+    grant_access(group_of(@admin, name: 'billing'), @web) # (web granted to a second group, not John's)
+    VPNGroup.administrators!.memberships.create!(user: @admin) # (access on every server: for delegating, reaches nothing)
     assert_equal [ [ 'web', '', 'portal', '203.0.113.5' ] ], widget(dashboard(@john), 'my_access'), 'portal only'
-    assert_empty widget(dashboard(@admin), 'my_access'), 'a site admin in no group: no access'
+    assert_equal [ [ 'web', '', 'billing', '203.0.113.5' ] ], widget(dashboard(@admin), 'my_access'), 'the admin: their own group\'s grant only'
+    VueScaffold::Membership.find_by!(user: @admin, group: VueScaffold::Group.find_by!(name: 'billing')).destroy
+    assert_empty widget(dashboard(@admin), 'my_access'), 'a site admin in VPN: Administrators alone: no access'
   end
 
   test 'My access: a server\'s VPN name in full; behind NAT, its tunnel address on each exit node, and the networks behind it' do
     hub2 = Node.create!(name: 'hub2', endpoint: 'hub2.example.org', tunnel_ipv4: '10.20.0.0/24', ipv4: '198.51.100.2')
     @web.update!(dns_name: 'web')
-    home = Server.create!(name: 'home', teams: [ @team ], dns_name: 'alex-home')
+    home = Server.create!(name: 'home', dns_name: 'alex-home')
+    grant_access(@johns, home)
     home.create_wireguard_config!(allowed_ips: [ '192.168.201.0/24' ])
     at = ->(node) { home.wireguard_config.wireguard_peers.find_by!(node:).ipv4.to_s }
     assert_equal [ [ 'home', 'alex-home.vpn', 'portal', "#{at.(@hub1)} (hub1), #{at.(hub2)} (hub2), 192.168.201.0/24" ],

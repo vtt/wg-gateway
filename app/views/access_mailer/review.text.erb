@@ -13,31 +13,22 @@ Take them out of the groups if they no longer need it (Security > Groups, or Use
 - <%= idle.user.name %><%= " (#{idle.user.email})" if idle.user.email.present? %>: last connected <%= day.(idle.last_connected) %>, <%= idle.devices.zero? ? 'no devices' : "#{idle.devices} device#{'s' unless idle.devices == 1}" %>; through <%= idle.groups.join(', ') %>
 <% end -%>
 <% end -%>
-<% if @review.unused_routes.any? -%>
+<% if @review.unused_groups.any? -%>
 
-ACCESS ROUTES NOBODY USED (<%= @review.unused_routes.size %>)
-None of the users these routes give access to connected in that time: still needed? (<%= @routes_url %>)
+SECURITY GROUPS NOBODY USED (<%= @review.unused_groups.size %>)
+None of the users these groups give access to connected in that time: still needed? (Security > Groups)
 
-<% @review.unused_routes.each do |unused| -%>
-- <%= unused.route.group&.name %> -> <%= unused.route.team&.name %>: <%= unused.users %> <%= unused.users == 1 ? 'user' : 'users' %>, last connected <%= day.(unused.last_connected) %><%= " (#{unused.route.description})" if unused.route.description.present? %>
-<% end -%>
-<% end -%>
-<% if @review.expiring_routes.any? -%>
-
-ACCESS ROUTES EXPIRING WITHIN A MONTH (<%= @review.expiring_routes.size %>)
-Extend them if the access is still needed; their users lose it otherwise (<%= @routes_url %>).
-
-<% @review.expiring_routes.each do |route| -%>
-- <%= route.group&.name %> -> <%= route.team&.name %>: <%= day.(route.expires_at) %>
+<% @review.unused_groups.each do |unused| -%>
+- <%= unused.group.name %>: <%= unused.users %> <%= unused.users == 1 ? 'user' : 'users' %>, last connected <%= day.(unused.last_connected) %><%= " (#{unused.group.description})" if unused.group.description.present? %>
 <% end -%>
 <% end -%>
 <% if @review.unreached_servers.any? -%>
 
 SERVERS NOBODY CAN REACH (<%= @review.unreached_servers.size %>)
-Enabled, but in no team an active route grants: disable or delete them if they're gone, or add them to a team (<%= @servers_url %>).
+Enabled, but no security group with an enabled member has access: disable or delete them if they're gone, or add them to a security group (<%= @servers_url %>).
 
 <% @review.unreached_servers.each do |server| -%>
-- <%= server.name %> (<%= server.teams.any? ? "in #{server.teams.map(&:name).sort.join(', ')}" : 'in no team' %>)
+- <%= server.name %>
 <% end -%>
 <% end -%>
 

@@ -9,17 +9,16 @@ class AccessNoticeTest < ActiveSupport::TestCase
     @alice = VueScaffold::User.create!(login: 'alice', name: 'Alice', email: 'alice@example.invalid')
     @web = Server.create!(name: 'web', ipv4: '203.0.113.5', dns_name: 'web')
     @db = Server.create!(name: 'db', ipv4: '203.0.113.6')
-    @ops = Team.create!(name: 'ops', servers: [ @web ])
-    @data = Team.create!(name: 'data', servers: [ @db ])
-    @group = group_of(@alice)
-    AccessRoute.create!(team: @ops, group: @group)
+    @ops = group_of(@alice, name: 'ops')
+    @data = group_of(@alice, name: 'data') # (granted nothing yet)
+    grant_access(@ops, @web)
   end
 
   test 'the first check records everyone\'s access silently; a later change is told an hour after it settles' do
     assert_no_emails { run_at(@now) }
     assert_equal [ @web.id ], AccessNotice.find_by!(user: @alice).notified_server_ids
 
-    AccessRoute.create!(team: @data, group: @group)
+    grant_access(@data, @db)
     assert_no_emails { run_at(@now + 10.minutes) }
     assert_no_emails { run_at(@now + 60.minutes) } # (not yet an hour)
     assert_emails(1) { run_at(@now + 71.minutes) }
@@ -36,9 +35,9 @@ class AccessNoticeTest < ActiveSupport::TestCase
     run_at(@now)
     @alice.wireguard_configs.create!(name: 'laptop')
     nas = Server.create!(name: 'nas', ipv4: '203.0.113.7')
-    AccessRoute.create!(team: @data, group: @group)
+    grant_access(@data, @db)
     run_at(@now + 10.minutes)
-    @ops.servers << nas # (another, 40 minutes on: the hour starts again)
+    grant_access(@ops, nas) # (another, 40 minutes on: the hour starts again)
     assert_no_emails { run_at(@now + 50.minutes) }
     assert_no_emails { run_at(@now + 100.minutes) }
     assert_emails(1) { run_at(@now + 111.minutes) }
@@ -55,7 +54,7 @@ class AccessNoticeTest < ActiveSupport::TestCase
     @alice.wireguard_configs.create!(name: 'phone') # (an older copy, or none: told as it connects)
     run_at(@now)
 
-    AccessRoute.create!(team: @data, group: @group)
+    grant_access(@data, @db)
     laptop.wireguard_peers.each { it.record_download!(it.routes) } # (downloaded at once)
     run_at(@now + 10.minutes)
     assert_no_emails { run_at(@now + 71.minutes) }
@@ -64,9 +63,9 @@ class AccessNoticeTest < ActiveSupport::TestCase
 
     nas = Server.create!(name: 'nas', ipv4: '203.0.113.7')
     cache = Server.create!(name: 'cache', ipv4: '203.0.113.8')
-    @data.servers << nas
+    grant_access(@data, nas)
     laptop.wireguard_peers.each { it.record_download!(it.routes) } # (nas in it)
-    @data.servers << cache # (not in it)
+    grant_access(@data, cache) # (not in it)
     run_at(@now + 2.hours)
     assert_emails(1) { run_at(@now + 3.hours) }
     assert_match 'Download the config for your devices again (laptop, phone)', ActionMailer::Base.deliveries.last.text_part.body.to_s
@@ -74,17 +73,17 @@ class AccessNoticeTest < ActiveSupport::TestCase
 
   test 'added and taken away before it\'s sent, or access lost alone: no email; a disabled user none either' do
     run_at(@now)
-    route = AccessRoute.create!(team: @data, group: @group)
+    grant = grant_access(@data, @db).sole
     run_at(@now + 10.minutes)
-    route.destroy!
+    grant.destroy!
     assert_no_emails { run_at(@now + 20.minutes) }
     assert_no_emails { run_at(@now + 2.hours) }
 
-    AccessRoute.find_by!(team: @ops).destroy! # (lost alone)
+    @ops.permissions.find_by!(name: VPNPermission::ACCESS).destroy! # (lost alone)
     assert_no_emails { run_at(@now + 3.hours); run_at(@now + 5.hours) }
     assert_empty AccessNotice.find_by!(user: @alice).notified_server_ids
 
-    AccessRoute.create!(team: @ops, group: @group)
+    grant_access(@ops, @web)
     @alice.update!(enabled: false)
     assert_no_emails { run_at(@now + 6.hours); run_at(@now + 8.hours) }
   end
@@ -92,7 +91,7 @@ class AccessNoticeTest < ActiveSupport::TestCase
   test 'a user given access after the notices began is told; on the leader node alone, every 10 minutes' do
     run_at(@now)
     bob = VueScaffold::User.create!(login: 'bob', name: 'Bob', email: 'bob@example.invalid')
-    group_of(bob).then { AccessRoute.create!(team: @ops, group: it) }
+    grant_access(group_of(bob), @web)
     run_at(@now + 10.minutes)
     assert_emails(1) { run_at(@now + 80.minutes) }
     assert_equal [ 'bob@example.invalid' ], ActionMailer::Base.deliveries.last.to
@@ -107,15 +106,15 @@ class AccessNoticeTest < ActiveSupport::TestCase
     setting = VueScaffold::Configuration.find_by!(name: AccessNotice::SETTING)
     assert_equal [ 'integer', '60' ], [ setting.category, setting.value ]
     VueScaffold.trusted_write { setting.update!(value: '15') }
-    AccessRoute.create!(team: @data, group: @group)
+    grant_access(@data, @db)
     run_at(@now + 10.minutes)
     assert_no_emails { run_at(@now + 20.minutes) }
     assert_emails(1) { run_at(@now + 26.minutes) }
     assert_equal '15', VueScaffold::Configuration.find_by!(name: AccessNotice::SETTING).value, 'a value set is kept'
 
     VueScaffold.trusted_write { setting.reload.update!(value: '0') }
-    AccessRoute.find_by!(team: @data).destroy!
-    AccessRoute.create!(team: @data, group: @group, starts_at: @now + 1.hour)
+    @data.permissions.find_by!(name: VPNPermission::ACCESS).destroy!
+    grant_access(@data, @db)
     assert_no_emails { run_at(@now + 2.hours); run_at(@now + 5.hours) }
   end
 

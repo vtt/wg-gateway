@@ -1,7 +1,7 @@
 # An exit node: a hub of the WireGuard network. It runs one interface (its
 # wireguard_config's key pair), has every other config as a peer (one
 # wireguard_peer each, with addresses from its tunnel subnets), and lets each
-# user's peer reach only the servers they were granted (team_access: the
+# user's peer reach only the servers they were granted (group_access: the
 # access list NodeSync applies).
 #
 # Its own tunnel addresses are the first host of its subnets (10.10.0.1); its
@@ -187,46 +187,42 @@ class Node < ApplicationRecord
   # the endpoint as WireGuard writes it: an IPv6 address in brackets
   def endpoint_with_port = "#{endpoint.include?(':') ? "[#{endpoint}]" : endpoint}:#{listen_port}"
 
-  # A team's access through this node: the addresses of the device peers
-  # whose users reach it (IPAddr), and its enabled servers' destinations
+  # A group's access through this node: the addresses of its members'
+  # device peers (IPAddr), and the destinations of the servers it's granted
   # (CIDRs: Server#destinations_on). A device may reach a destination when
-  # one team holds both.
-  TeamAccess = Data.define(:team, :sources, :destinations)
+  # one group holds both.
+  GroupAccess = Data.define(:group, :sources, :destinations)
 
-  # What reaches what through this node, now, team by team (the teams with
-  # both a device and a destination here; by name): the access list, kept
-  # as two sets per team, so it grows as devices + servers, not as their
-  # product. The same grants as access_rules, from a few queries for every
-  # team at once: a user reaches a team as an enabled member of an enabled
-  # group with an active route to it (AccessRoute.granted_to); an enabled
-  # team, an enabled server in it (Server.accessible_by); the device active,
-  # its user enabled.
-  def team_access
-    teams = Team.enabled.order(:name, :id).to_a
-    return [] if teams.empty?
-
+  # What reaches what through this node, now, group by group (the groups
+  # with both a device and a destination here; by name): the access list,
+  # kept as two sets per group, so it grows as devices + servers, not as
+  # their product. The same grants as access_rules, from a few queries for
+  # every group at once: an enabled `access` grant on an enabled server
+  # (VPNPermission), held by an enabled group; its enabled, direct members;
+  # the device active, its user enabled.
+  def group_access
     by_first = ->(rows) { rows.group_by(&:first).transform_values { |pairs| pairs.map(&:last) } }
-    groups = by_first.(AccessRoute.active.where(team_id: teams.map(&:id)).pluck(:team_id, :group_id))
-    members = by_first.(VueScaffold::Membership.joins(:group).where(group_id: groups.values.flatten.uniq, enabled: true, group: { enabled: true })
-                                               .pluck(:group_id, :user_id))
+    servers = by_first.(VueScaffold::Permission.active_access_grants.pluck(:group_id, :item_id))
+    return [] if servers.empty?
+
+    groups = VueScaffold::Group.unscoped.where(id: servers.keys).order(:name, :id).to_a
+    members = by_first.(VueScaffold::Membership.unscoped.where(group_id: servers.keys, enabled: true).pluck(:group_id, :user_id))
     addresses = wireguard_peers.joins(:wireguard_config).merge(WireguardConfig.active.devices)
                                .where(wireguard_configs: { configurable_id: VueScaffold::User.where(enabled: true).select(:id) })
                                .pluck('wireguard_configs.configurable_id', :ipv4, :ipv6)
                                .group_by(&:first).transform_values { |rows| rows.flat_map { |_, ipv4, ipv6| [ ipv4, ipv6 ] }.compact }
-    servers = by_first.(TeamServer.where(team_id: teams.map(&:id)).pluck(:team_id, :server_id))
     destinations = Server.enabled.where(id: servers.values.flatten.uniq).with_destinations
                          .to_h { [ it.id, it.destinations_on(self) ] }
 
-    teams.filter_map do |team|
-      users = groups[team.id].to_a.flat_map { members[it].to_a }.uniq
-      sources = users.flat_map { addresses[it].to_a }.uniq
-      reached = servers[team.id].to_a.flat_map { destinations[it].to_a }.uniq
-      TeamAccess.new(team:, sources:, destinations: reached) if sources.any? && reached.any?
+    groups.filter_map do |group|
+      sources = members[group.id].to_a.flat_map { addresses[it].to_a }.uniq
+      reached = servers[group.id].to_a.flat_map { destinations[it].to_a }.uniq
+      GroupAccess.new(group:, sources:, destinations: reached) if sources.any? && reached.any?
     end
   end
 
   # what each user's device may reach through this node, now, device by
-  # device: { peer => [destination CIDRs] }. The same grants as team_access
+  # device: { peer => [destination CIDRs] }. The same grants as group_access
   # (which the node applies: this one's size is devices x servers), worked
   # out user by user: the tests check one against the other.
   def access_rules

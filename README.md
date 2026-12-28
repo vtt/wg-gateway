@@ -12,7 +12,7 @@ permissions, audit trail and replication) and skiplock (background jobs).
 ## How it works
 
 ```
- device ──WireGuard──▶ exit node ──▶ servers of the teams its user's groups reach
+ device ──WireGuard──▶ exit node ──▶ servers its user's groups have access to
  device ──WireGuard──▶ exit node ──▶ (each node enforces the same rules)
 ```
 
@@ -24,15 +24,16 @@ permissions, audit trail and replication) and skiplock (background jobs).
 - **Servers** are what users reach: by their own address, or, for a server
   behind NAT, through a WireGuard tunnel it runs to every node (with the
   networks behind it).
-- **Teams** group servers. A server may be in several teams, or none (then
-  nobody reaches it).
-- **Access** goes from a **group** to a **team**, and nothing else: a user
-  reaches a server only as an enabled member of an enabled group with an
-  active access route to an enabled team the server is in. Access routes can
-  start and expire at set times, and carry the reason they were granted.
-- **Seeing is not connecting.** vue_scaffold's permissions decide what
-  someone sees and manages in the app; access routes decide what they can
-  connect to. A group admin can manage a team without reaching its servers.
+- **Access** goes from a **security group** to a **server**, and nothing
+  else: Server's own vue_scaffold permission, `access`, granted to a group
+  on one server (Add to / Remove from security group on the Servers menu).
+  A user reaches a server only as an enabled member of an enabled group with
+  enabled access to it, the server enabled. Nothing is inherited: not by the
+  groups under it, not by a grant on every server. A server may be given to
+  several groups, or none (then nobody reaches it).
+- **Seeing is not connecting.** vue_scaffold's other permissions decide what
+  someone sees and manages in the app; only access decides what they can
+  connect to. A group admin can manage servers without reaching them.
 
 ## Features
 
@@ -41,26 +42,27 @@ permissions, audit trail and replication) and skiplock (background jobs).
   Download all gives them in one zip named after the device. A user with no
   access is told so instead of getting a config that would route nothing.
   Every download is recorded in the audit trail.
-- **Security groups:** a team's context menu creates "VPN Team: <team>",
-  with read on the team, the dashboard, and an access route to the team, in
-  one step.
-- **VPN: Administrators** (seeded) manage every team, server and access
-  route; its group admins manage the members of the groups under it.
+- **Security groups:** a group given access gets the dashboard permission
+  too. Deleting a server deletes its access grants with it; recovering it
+  from the recycle bin brings them back.
+- **VPN: Administrators** (seeded) manage every server and may give access
+  to it; its group admins manage the groups under it, their members, and
+  which servers those groups reach.
 - **Home dashboard:** a user's access and tunnels (last handshake, traffic);
   for site admins, the exit nodes, replication and sign-ins too. Shown to the
   members of groups holding the dashboard permission.
 - **Firewall per peer:** each device's tunnel addresses may reach only its
   user's servers, both ways; replies to closed access are cut too. Kept as
-  two nftables sets per team (its devices, its servers), replaced
-  atomically: 3,000 devices and 3,000 servers in 50 teams (1.7 million
+  two nftables sets per security group (its devices, its servers), replaced
+  atomically: 3,000 devices and 3,000 servers in 50 groups (1.7 million
   device-server pairs) is 28,000 entries, rebuilt in under half a second.
   The exit node itself is closed to the tunnels, except at an address a
-  team's server has on its own (the node's LAN address, for SSH, say):
-  a network a team routes opens the servers behind the node, never the
+  server has on its own (the node's LAN address, for SSH, say): a
+  network a group is given opens the servers behind the node, never the
   node's own services.
 - **Safe subnets:** a node's tunnel subnet may not overlap another node's, a
   server's address or networks, or the replication mesh; a server's networks
-  may not overlap another server's networks or address, whatever their teams.
+  may not overlap another server's networks or address, whoever reaches them.
 - **Servers behind NAT:** a server's context menu adds its tunnel, edits the
   networks behind it, and downloads its configs; each node routes those
   networks into the tunnel. Masquerade, on the tunnel, writes the PostUp
@@ -74,7 +76,7 @@ permissions, audit trail and replication) and skiplock (background jobs).
   owner ticks VPN names on it: its DNS then all goes through the node while
   connected.
 - **Help pages** (`config/helps`): connecting devices on each platform, reaching
-  a home server, and administering teams, servers, access routes and exit
+  a home server, and administering servers, who reaches them, and exit
   nodes; loaded at boot, shown in the app's Help.
 - **Pritunl import:** moves users, organizations' access, servers and routes
   over from a Pritunl `mongodump` (never its keys); a dry run by default.
@@ -88,7 +90,7 @@ permissions, audit trail and replication) and skiplock (background jobs).
 - a current Debian or Ubuntu release, and a user with sudo
 - a kernel with WireGuard (5.6+, or the module), `wireguard-tools`
   (installed, or built from source by the deploy), iproute2, iptables,
-  nftables (the access list: each team's devices and servers as sets, so
+  nftables (the access list: each group's devices and servers as sets, so
   it grows as devices + servers, not their product)
 - a public address, and a UDP port open for WireGuard (51821 by default)
 - PostgreSQL 18, Redis (cache and Action Cable), nginx, Node.js (asset
@@ -189,13 +191,14 @@ keeps its `shared/nginx/vpn.conf` (the template's beside it as
 
 A home or office network reaches the VPN through a machine there that
 connects out to every exit node; no port is opened on its side. Like any
-server, it belongs to a team, and whoever reaches the team may download its
-tunnel (its private key included): give it a team of its own, with a group
-of only the people who may run it.
+server, it's reached by the groups given access to it, and whoever reaches
+it may download its tunnel (its private key included): give it to a group of
+only the people who may run it.
 
-1. **Teams → New**, e.g. "Home network", then **Create security group** on
-   it, and add its owner to the group.
-2. **Servers → New**, e.g. "home-server", with no address, in that team.
+1. **Security → Groups**, e.g. "Home network", under VPN: Administrators,
+   with its owner as a member.
+2. **Servers → New**, e.g. "home-server", with no address, then **Add to
+   security group** on its context menu, picking that group.
 3. On the server's context menu: **Add tunnel (behind NAT)**, then **Edit
    tunnel (behind NAT)** to set its allowed IPs: the networks behind it.
    Prefer single hosts (`192.168.201.10/32`) or an unusual range: a common
@@ -236,9 +239,9 @@ bin/rails vpn:import:pritunl DUMP=dump/pritunl APPLY=1    # writes it
 
 | Pritunl | Becomes |
 | --- | --- |
-| server | a team, and its security group "VPN Team: <team>" |
-| organization on a server | its users in that team's group |
-| route | a server per address, in every team routing to it |
+| server | a security group "VPN Team: <server>" |
+| organization on a server | its users in that server's group |
+| route | a server per address, given to the group of every server routing to it |
 | user | a user (no password: they set one), by login or email |
 | enabled super user | a site admin, when it matches exactly one user |
 
@@ -259,4 +262,4 @@ adds only what's missing.
 
 - Full-tunnel VPN (all of a device's traffic through a node) and
   client-to-client traffic: the VPN routes only to granted servers.
-- Grants to a single user or a single server: access is always group → team.
+- Grants to a single user: access is always group → server.

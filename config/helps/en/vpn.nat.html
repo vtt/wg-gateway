@@ -10,12 +10,12 @@ target: Server
 <p>For one person's home server, reached from their laptop, <a href="#help:vpn.home_server">Reaching your home server</a> walks through it all, the owner's side included.</p>
 
 <h3>Keep it to its owner</h3>
-<p>Like any server, it's reached through its teams, and whoever reaches it may download its tunnel config, private key included. Give it a team of its own, whose group holds only the people who run that machine, and grant the team to others separately if they should reach it.</p>
+<p>Like any server, it's reached through the security groups given access to it, and whoever reaches it may download its tunnel config, private key included. Give it to a group of its own that holds only the people who run that machine, and give it to other groups separately if they should reach it.</p>
 
 <h3>Setting it up</h3>
 <ol>
-<li><strong>Teams › New</strong>: a team such as "Home network", then <strong>Create security group</strong> on it, and add its owner to the group.</li>
-<li><strong>Servers › New</strong>: a server such as "home-server", with <em>no</em> address, and add it to that team (<strong>Add to team</strong> on its menu). Give it a <strong>DNS name</strong> too if it should be reached by name: its address differs on each exit node, so <a href="#help:vpn.names">VPN names</a> are the only way to name it.</li>
+<li><strong>Security › Groups</strong>: a group such as "Home network", under <em>VPN: Administrators</em>, with its owner as a member.</li>
+<li><strong>Servers › New</strong>: a server such as "home-server", with <em>no</em> address, and give that group access to it (<strong>Add to security group</strong> on its menu). Give it a <strong>DNS name</strong> too if it should be reached by name: its address differs on each exit node, so <a href="#help:vpn.names">VPN names</a> are the only way to name it.</li>
 <li>On the server's menu, <strong>Add tunnel (behind NAT)</strong>.</li>
 <li>Then <strong>Edit tunnel (behind NAT)</strong>, and set its <strong>Allowed IPs</strong>: the networks behind it that users may reach. Leave it empty to reach the machine alone, at its tunnel addresses. If they're other machines, tick <strong>Masquerade</strong> too (below).</li>
 <li>The owner chooses <strong>Download tunnel</strong> on the server's menu: a zip with one <code>.conf</code> per exit node.</li>
@@ -33,22 +33,22 @@ sudo systemctl enable --now wg-quick@node1 wg-quick@node2</pre>
 PostDown = iptables -D FORWARD -i %i -j ACCEPT; iptables -D FORWARD -o %i -j ACCEPT; iptables -t nat -D POSTROUTING -s 10.100.0.0/16 ! -o %i -j MASQUERADE</pre>
 <ul>
 <li>Its network interface's name isn't needed (<code>! -o %i</code>: whichever isn't the tunnel), and each node's file NATs only its own subnet, so one tunnel going down leaves the others' rules in place. IPv6 is masqueraded too where the node and the tunnel have it.</li>
-<li>It only lets answers find their way back: what users may reach is still the <strong>Allowed IPs</strong>, and the access routes to the server's teams.</li>
+<li>It only lets answers find their way back: what users may reach is still the <strong>Allowed IPs</strong>, and the security groups given access to the server.</li>
 <li>Only <code>wg-quick</code> on Linux runs these lines. Ticked or unticked, the owner downloads the tunnel again and restarts its tunnels.</li>
 <li>Without it, the machines behind see users' tunnel addresses (useful in their logs), but their router must route each exit node's tunnel subnet back to this machine, and the machine must forward (<code>net.ipv4.ip_forward = 1</code>).</li>
 </ul>
 
 <h3>Watching it</h3>
-<p>The Servers list's <strong>Tunnel up</strong> shows the server's tunnel to each exit node. <strong>Devices › Connections</strong> keeps its tunnels' connections and disconnections, for when it went down and came back. When it isn't up, <strong>Tunnel check</strong> on the server's menu goes through it step by step: the server and its tunnel enabled, its copy downloaded and up to date (each download is recorded), each exit node's last handshake with what to run on the server, and its teams. One down for 15 minutes, on a node it has connected through before, raises an alert (Home's <strong>Alerts</strong>, <strong>Maintenance › Alerts</strong>), emailed to the site's address (the <code>site_email</code> setting). The exit nodes also raise one when their WireGuard interface or VPN names resolver stops, or their sync keeps failing.</p>
+<p>The Servers list's <strong>Tunnel up</strong> shows the server's tunnel to each exit node. <strong>Devices › Connections</strong> keeps its tunnels' connections and disconnections, for when it went down and came back. When it isn't up, <strong>Tunnel check</strong> on the server's menu goes through it step by step: the server and its tunnel enabled, its copy downloaded and up to date (each download is recorded), each exit node's last handshake with what to run on the server, and the groups given access to it. One down for 15 minutes, on a node it has connected through before, raises an alert (Home's <strong>Alerts</strong>, <strong>Maintenance › Alerts</strong>), emailed to the site's address (the <code>site_email</code> setting). The exit nodes also raise one when their WireGuard interface or VPN names resolver stops, or their sync keeps failing.</p>
 
 <h3>A machine behind it as a server of its own: Reached through</h3>
-<p>Users given the server reach everything in its <strong>Allowed IPs</strong>, by address. To give one machine behind it a name, teams and a <strong>Monitor</strong> of its own (say <code>192.168.203.10</code>, as <code>dev.vpn</code>), make it a server:</p>
+<p>Users given the server reach everything in its <strong>Allowed IPs</strong>, by address. To give one machine behind it a name, its own access and a <strong>Monitor</strong> of its own (say <code>192.168.203.10</code>, as <code>dev.vpn</code>), make it a server:</p>
 <ol>
 <li>Its address must be in the tunnel's <strong>Allowed IPs</strong> (<code>192.168.203.10/32</code>, or the network around it), with <strong>Masquerade</strong> ticked unless the network's router routes the tunnel subnets back. Download the tunnel again for the machine after changing them.</li>
-<li>On <strong>Servers</strong>, choose <strong>New</strong>: its <strong>IPv4</strong> (<code>192.168.203.10</code>), <strong>Reached through</strong> the server behind NAT, a <strong>DNS name</strong> (<code>dev</code>), and save. Put it in a team.</li>
+<li>On <strong>Servers</strong>, choose <strong>New</strong>: its <strong>IPv4</strong> (<code>192.168.203.10</code>), <strong>Reached through</strong> the server behind NAT, a <strong>DNS name</strong> (<code>dev</code>), and save. Give a group access to it (<strong>Add to security group</strong>).</li>
 </ol>
 <ul>
-<li>The groups with a route to its team reach that address alone, not the rest of the tunnel's networks; the groups with a route to the tunnel's own server still reach all of them, this machine included.</li>
+<li>The groups given access to it reach that address alone, not the rest of the tunnel's networks; the groups given access to the tunnel's own server still reach all of them, this machine included.</li>
 <li>Its name answers with its own address, on every exit node the tunnel is up on. Users' devices get its address as a route like any server's (they download again when it's new to them, as the access email says).</li>
 <li>It's reached only while the tunnel is: the Servers list's <strong>Tunnel up</strong> shows <strong>through home: up (3/3)</strong>, the tunnel's state. Its <strong>Monitor</strong> checks it through the tunnel.</li>
 <li>One level only: a server reached through another has no tunnel of its own, and nothing is reached through it. While servers are reached through a tunnel, its <strong>Allowed IPs</strong> must keep their addresses, and the tunnel and its server can't be deleted: the forms say which server is in the way.</li>

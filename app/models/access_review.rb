@@ -5,13 +5,12 @@
 # - idle users: reaching servers now (an active access path), with no
 #   handshake on any device and exit node for the review's days (or never),
 #   the groups they reach them through;
-# - unused routes: active access routes none of whose users connected in
-#   those days (each of their users idle);
-#   (access given within those days isn't judged yet: a membership or route
-#   made, or a route started, since)
-# - expiring routes: active routes whose expiry is within EXPIRING_WITHIN;
-# - servers nobody reaches: enabled, with no active access path (in no team,
-#   or in teams no active route grants).
+# - unused groups: security groups with access none of whose users
+#   connected in those days (each of the users they give access idle);
+#   (access given within those days isn't judged yet: a membership or an
+#   access grant made since)
+# - servers nobody reaches: enabled, with no active access path (no group
+#   granted it, or none with an enabled member).
 #
 # The VPN doesn't record which servers a connection went to (no traffic
 # logs), so "used" is "connected", never "reached that server".
@@ -21,10 +20,9 @@
 class AccessReview
   SETTING = 'vpn_access_review_days'
   SETTING_DEFAULT = 60
-  EXPIRING_WITHIN = 31.days
 
   IdleUser = Data.define(:user, :last_connected, :devices, :groups)
-  Route = Data.define(:route, :users, :last_connected)
+  GroupUse = Data.define(:group, :users, :last_connected)
 
   def self.days = [ VueScaffold::Configuration.int(SETTING, SETTING_DEFAULT), 0 ].max
 
@@ -34,7 +32,7 @@ class AccessReview
 
     VueScaffold.trusted_write do
       VueScaffold::Configuration.create!(name: SETTING, category: 'integer', value: SETTING_DEFAULT.to_s,
-                                         description: 'The monthly access review (emailed to site_email on the 1st) lists the users with access who have not connected for this many days, and the access routes none of whose users have; 0: no review emails')
+                                         description: 'The monthly access review (emailed to site_email on the 1st) lists the users with access who have not connected for this many days, and the security groups none of whose users have; 0: no review emails')
     end
   rescue ActiveRecord::RecordNotUnique, ActiveRecord::RecordInvalid
     nil # (made meanwhile: another process, or replicated from another node)
@@ -73,43 +71,41 @@ class AccessReview
     end
   end
 
-  # [ Route ]: active routes whose users all are idle (a route reaching nobody now: left to expiring and servers)
-  def unused_routes
-    @unused_routes ||= begin
-      users = active_paths.group_by { it[2] }.transform_values { |paths| paths.map(&:first).uniq }
-      AccessRoute.active.where(id: users.keys).includes(:team, :group).filter_map do |route|
-        ids = users[route.id]
-        next if ids.any? { last_seen[it]&.>=(since) } || [ route.created_at, route.starts_at ].compact.max > since
+  # [ GroupUse ]: groups with access whose users all are idle (a group
+  # reaching nobody now: left to servers nobody reaches)
+  def unused_groups
+    @unused_groups ||= begin
+      users = active_paths.group_by { it[1] }.transform_values { |paths| paths.map(&:first).uniq }
+      newest = VueScaffold::Permission.active_access_grants.where(group_id: users.keys).group(:group_id).maximum(:created_at)
+      VueScaffold::Group.where(id: users.keys).filter_map do |group|
+        ids = users[group.id]
+        next if ids.any? { last_seen[it]&.>=(since) } || newest[group.id].to_i > since.to_i
 
-        Route.new(route:, users: ids.size, last_connected: ids.filter_map { last_seen[it] }.max)
-      end.sort_by { [ it.route.group&.name.to_s.downcase, it.route.team&.name.to_s.downcase ] }
+        GroupUse.new(group:, users: ids.size, last_connected: ids.filter_map { last_seen[it] }.max)
+      end.sort_by { it.group.name.to_s.downcase }
     end
   end
 
-  def expiring_routes
-    @expiring_routes ||= AccessRoute.active.where(expires_at: now..(now + EXPIRING_WITHIN)).includes(:team, :group).order(:expires_at).to_a
-  end
-
   def unreached_servers
-    @unreached_servers ||= Server.enabled.where.not(id: AccessPath.where(status: 'active').select(:server_id)).includes(:teams).order(:name).to_a
+    @unreached_servers ||= Server.enabled.where.not(id: AccessPath.where(status: 'active').select(:server_id)).order(:name).to_a
   end
 
-  def empty? = idle_users.empty? && unused_routes.empty? && expiring_routes.empty? && unreached_servers.empty?
+  def empty? = idle_users.empty? && unused_groups.empty? && unreached_servers.empty?
 
   private
 
-  # [ user id, group id, route id ] of each active path, once
-  def active_paths = @active_paths ||= AccessPath.where(status: 'active').distinct.pluck(:user_id, :group_id, :access_route_id)
+  # [ user id, group id, grant id ] of each active path, once
+  def active_paths = @active_paths ||= AccessPath.where(status: 'active').distinct.pluck(:user_id, :group_id, :permission_id)
 
   # when each user was first given the access they have now (their oldest
-  # active path's: its route made or started, or their membership made, the
-  # later): access newer than the review's days isn't judged yet
+  # active path's: its grant or their membership made, the later): access
+  # newer than the review's days isn't judged yet
   def granted_at
     @granted_at ||= begin
       joined = VueScaffold::Membership.where(user_id: users_with_access).pluck(:user_id, :group_id, :created_at).to_h { |user, group, at| [ [ user, group ], at ] }
-      routes = AccessRoute.where(id: active_paths.map(&:last).uniq).pluck(:id, :created_at, :starts_at).to_h { |id, *times| [ id, times.compact.max ] }
+      grants = VueScaffold::Permission.unscoped.where(id: active_paths.map(&:last).uniq).pluck(:id, :created_at).to_h
       active_paths.group_by(&:first).transform_values do |paths|
-        paths.map { |user, group, route| [ joined[[ user, group ]], routes[route] ].compact.max || now }.min
+        paths.map { |user, group, grant| [ joined[[ user, group ]], grants[grant] ].compact.max || now }.min
       end
     end
   end

@@ -2,7 +2,7 @@ require 'test_helper'
 
 # A server reached through another's tunnel (Server#via_server): a host on
 # the network behind a server behind NAT, a server of its own (its name,
-# teams and Monitor), reached at its own address while that tunnel is on.
+# access grants and Monitor), reached at its own address while that tunnel is on.
 class ServerViaTest < ActiveSupport::TestCase
   setup do
     @hub1 = Node.create!(name: 'hub1', endpoint: 'hub1.example.org', tunnel_ipv4: '10.10.0.0/24', synced_at: Time.current)
@@ -22,11 +22,11 @@ class ServerViaTest < ActiveSupport::TestCase
     assert_empty @dev.reload.destinations_on(@hub1)
   end
 
-  test 'its own teams: a group given dev alone reaches its address, not the rest of the network; the tunnel\'s own teams still reach it all' do
+  test 'its own grants: a group given dev alone reaches its address, not the rest of the network; the tunnel\'s own groups still reach it all' do
     alice = user('alice')
     bob = user('bob')
-    AccessRoute.create!(team: Team.create!(name: 'dev', servers: [ @dev ]), group: group_of(alice))
-    AccessRoute.create!(team: Team.create!(name: 'home', servers: [ @home ]), group: group_of(bob))
+    grant_access(group_of(alice, name: 'dev'), @dev)
+    grant_access(group_of(bob, name: 'home'), @home)
     laptop = alice.wireguard_configs.create!(name: 'laptop')
     pc = bob.wireguard_configs.create!(name: 'pc')
     home_peer = @tunnel.wireguard_peers.find_by!(node: @hub1)
@@ -34,8 +34,8 @@ class ServerViaTest < ActiveSupport::TestCase
     rules = @hub1.reload.access_rules
     assert_equal [ '192.168.203.10/32' ], rules[laptop.wireguard_peers.find_by!(node: @hub1)]
     assert_equal [ "#{home_peer.ipv4}/32", '192.168.203.0/24' ].sort, rules[pc.wireguard_peers.find_by!(node: @hub1)].sort
-    by_team = @hub1.team_access.to_h { [ it.team.name, it.destinations ] }
-    assert_equal [ '192.168.203.10/32' ], by_team['dev'], 'the node applies the same'
+    by_group = @hub1.group_access.to_h { [ it.group.name, it.destinations ] }
+    assert_equal [ '192.168.203.10/32' ], by_group['dev'], 'the node applies the same'
     assert_equal [ '192.168.203.10/32' ], WireguardPeer.device_routes(alice, [ @hub1 ])[@hub1.id], 'the route in her download'
   end
 

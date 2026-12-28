@@ -12,11 +12,13 @@ Rails.application.config.x.vpn.dns_zone = ENV.fetch('VPN_DNS_ZONE', 'vpn')
 Rails.application.config.x.vpn.max_devices = ENV.fetch('VPN_MAX_DEVICES', 10).to_i
 
 # The VPN's associations on vue_scaffold's platform models; their changes
-# (a user or group disabled, a membership) resync this node's rules.
+# (a user or group disabled, a membership, an access grant) resync this
+# node's rules.
 Rails.application.config.to_prepare do
   VueScaffold::User.include(VPNUser, NodeSyncTrigger)
   VueScaffold::Group.include(VPNGroup, NodeSyncTrigger)
   VueScaffold::Membership.include(NodeSyncTrigger)
+  VueScaffold::Permission.include(VPNPermission, NodeSyncTrigger)
 end
 
 # Device housekeeping (DeviceHousekeeping): a device idle this many days (no

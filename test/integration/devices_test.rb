@@ -13,7 +13,8 @@ class DevicesTest < ScaffoldTestCase
     @bob = user('bob')
     @admin = user('root', admin: true)
     @web = Server.create!(name: 'web', ipv4: '203.0.113.5')
-    AccessRoute.create!(team: Team.create!(name: 'web', servers: [ @web ]), group: group_of(@alice))
+    @alices = group_of(@alice, name: 'web')
+    grant_access(@alices, @web)
     @laptop = @alice.wireguard_configs.create!(name: 'laptop')
     @phone = @bob.wireguard_configs.create!(name: 'phone')
   end
@@ -91,7 +92,7 @@ class DevicesTest < ScaffoldTestCase
     assert_equal '', status.()['value'], 'up to date'
 
     db = Server.create!(name: 'db', ipv4: '203.0.113.6')
-    @web.teams.first.servers << db # (access to another server)
+    grant_access(@alices, db) # (access to another server)
     cell = status.()
     assert_equal 'download again', cell['value']
     assert_includes cell['html'], 'hub1: new servers, hub2: new servers'
@@ -468,12 +469,10 @@ class DevicesTest < ScaffoldTestCase
     assert_equal 200, scaffold(:put, "#{DEVICES}/#{@laptop.id}", { name: 'laptop', lock_version: @laptop.lock_version }).status
   end
 
-  test 'a server\'s tunnel (behind NAT): downloaded by whoever reaches it through its team, and site admins; no one else' do
-    home = Server.create!(name: 'home-server', teams: [ Team.create!(name: 'Tin\'s home network') ])
+  test 'a server\'s tunnel (behind NAT): downloaded by whoever reaches it through a group of theirs, and site admins; no one else' do
+    home = Server.create!(name: 'home-server')
     tunnel = home.create_wireguard_config!(allowed_ips: [ '192.168.201.1/32' ])
-    Team.administrators_group!
-    home.teams.first.create_group!(@admin) # (its security group: read on the team, its route)
-    VueScaffold::Group.find_by!(name: 'VPN Team: Tin\'s home network').memberships.create!(user: @bob)
+    grant = grant_access(group_of(@bob, name: 'VPN Team: home network'), home).sole
     zip = WireguardConfig.vs_member_path('download_all', id: tunnel.id)
 
     sign_in(@bob, PASSWORD)
@@ -500,7 +499,7 @@ class DevicesTest < ScaffoldTestCase
     get zip, headers: { 'Accept' => 'text/html' }
     assert_response :success
 
-    home.teams.first.update!(enabled: false) # (no route: no download)
+    grant.update!(enabled: false) # (no access: no download)
     sign_in(@bob, PASSWORD)
     get zip, headers: { 'Accept' => 'text/html' }
     assert_includes [ 403, 404 ], response.status
