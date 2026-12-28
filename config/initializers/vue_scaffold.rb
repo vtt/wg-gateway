@@ -140,7 +140,7 @@ Rails.application.config.to_prepare do
     config.alerts.check(:services, every: 1.minute, scope: :node) { |now| VPNAlerts.own_node(now) }
     # servers with a Monitor not answering an exit node (each node checks its own way to them)
     config.alerts.kind :server_unreachable, level: :critical, scope: :node, delay: 10.minutes
-    config.alerts.check(:reachability, every: 1.minute, scope: :node) { |now| VPNAlerts.reachability(now) }
+    config.alerts.check(:reachability, every: 1.minute, scope: :node) { |now| VPNAlerts.reachability(now, background: VPNAlerts.background_probe) } # (its probes in a thread: the replicator's loop not held)
 
     # `User` as a short name for VueScaffold::User in the app's code
     # (associations still say class_name: 'VueScaffold::User'); see the

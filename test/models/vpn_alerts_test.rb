@@ -122,6 +122,37 @@ class VPNAlertsTest < ActiveSupport::TestCase
     end
   end
 
+  test 'reachability in the background: the probes in a thread, the last finished run judged; none finished yet, as last found' do
+    web = Server.create!(name: 'web', ipv4: '203.0.113.5', monitor: 'ping')
+    @hub1.update!(ipv4: '198.51.100.1')
+    background = VPNAlerts::BackgroundProbe.new
+    misses = Hash.new(0)
+    threads = []
+    with_node('hub1', interface: true, unit: nil) do
+      with_probe(->(_) { threads << Thread.current; Set.new }) do
+        assert_empty VPNAlerts.reachability(@now, misses:, background:), 'a run begun, none finished'
+        background.wait
+        assert_not_equal Thread.current, threads.last, 'probed in a thread of its own'
+        assert_empty VPNAlerts.reachability(@now, misses:, background:), 'one miss'
+        background.wait
+        alerts = VPNAlerts.reachability(@now, misses:, background:)
+        assert_equal [ "server_unreachable:#{web.id}:hub1" ], alerts.keys, 'two in a row'
+        assert_equal alerts, VPNAlerts.reachability(@now, misses:, background:), 'the next run not finished yet: as last found'
+
+        ssh = Server.create!(name: 'ssh', ipv4: '203.0.113.6', monitor: 'tcp', monitor_port: 22)
+        background.wait
+        assert_equal [ "server_unreachable:#{web.id}:hub1" ], VPNAlerts.reachability(@now, misses:, background:).keys, 'ssh: not in that run, judged by the next'
+        assert_equal 0, misses[ssh.id]
+      end
+      background.wait
+      with_probe(->(_) { raise ServerProbe::NotPermitted, 'no' }) do
+        VPNAlerts.reachability(@now, misses:, background:)
+        background.wait
+        assert_equal [ 'service_down:hub1:ping' ], VPNAlerts.reachability(@now, misses:, background:).keys, 'raised in the thread: the one alert'
+      end
+    end
+  end
+
   test "registered with the gem: the tunnels check the cluster's, the services and reachability checks each node's; every kind critical" do
     alerts = VueScaffold.config.alerts
     assert_equal({ 'tunnels' => 'cluster', 'services' => 'node', 'reachability' => 'node' }, alerts.checks.transform_values(&:scope))

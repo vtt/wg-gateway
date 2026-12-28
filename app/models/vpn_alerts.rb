@@ -61,17 +61,69 @@ module VPNAlerts
     alerts
   end
 
+  # The probes run in a thread of their own: the replicator runs the checks
+  # in its main loop, and a server not answering held it for the probe's
+  # seconds. Each check starts a run (unless one still runs) and takes the
+  # last one finished: a minute later, as the next check (MISSES of them
+  # make an alert anyway). Its sockets only: no database in the thread.
+  class BackgroundProbe
+    attr_accessor :alerts # (the last reachability found: kept until a run finishes)
+
+    def initialize
+      @mutex = Mutex.new
+      @thread = nil
+      @finished = nil
+      @alerts = {}
+    end
+
+    # a run of these probes begun (one at a time); the last one finished since
+    # the previous call: [ its probes, the answered Set or what it raised ], or nil
+    def take(probes)
+      finished = @mutex.synchronize { @finished.tap { @finished = nil } }
+      unless @thread&.alive?
+        @thread = Thread.new(probes) do |list|
+          result = begin
+            ServerProbe.answered(list)
+          rescue StandardError => e
+            e
+          end
+          @mutex.synchronize { @finished = [ list, result ] }
+        end
+        @thread.report_on_exception = false
+      end
+      finished
+    end
+
+    def wait = @thread&.join # (tests: the run begun, finished)
+  end
+
+  def background_probe = @background_probe ||= BackgroundProbe.new
+
   # the servers this node monitors that didn't answer it MISSES times in a
   # row (counted in this process: the replicator's, which runs the checks);
-  # its ICMP sockets refused: the one alert saying so
-  def reachability(now, misses: @misses ||= Hash.new(0))
+  # its ICMP sockets refused: the one alert saying so. background: probed in
+  # its thread (the replicator's check), the last finished run judged, and
+  # a server probed in it alone; without, here and now.
+  def reachability(now, misses: @misses ||= Hash.new(0), background: nil)
     node = Node.local or return {}
     return {} unless node.enabled
 
     servers = Server.enabled.where.not(monitor: nil).with_destinations.order(:name).to_h { [ it, it.monitor_probes(node) ] }.reject { |_, probes| probes.empty? }
-    answered = servers.empty? ? Set.new : ServerProbe.answered(servers.values.flatten(1))
+    probed = nil
+    if background
+      finished = background.take(servers.values.flatten(1).uniq)
+      return background.alerts unless finished # (none finished yet: as last found)
+
+      probed, answered = finished
+      raise answered if answered.is_a?(Exception)
+
+      probed = probed.to_set
+    else
+      answered = servers.empty? ? Set.new : ServerProbe.answered(servers.values.flatten(1))
+    end
     misses.slice!(*servers.keys.map(&:id))
-    servers.each_with_object({}) do |(server, probes), alerts|
+    found = servers.each_with_object({}) do |(server, probes), alerts|
+      next alerts.merge!(background.alerts.slice("server_unreachable:#{server.id}:#{node.name}")) if probed && probes.none? { probed.include?(it) } # (added since that run: as it was)
       next misses.delete(server.id) if probes.any? { answered.include?(it) }
       next if (misses[server.id] += 1) < MISSES
 
@@ -82,9 +134,11 @@ module VPNAlerts
         "doesn't answer #{server.monitor_tcp? ? "on TCP port #{server.monitor_port}" : 'ping'} " \
         "from exit node #{node.name}: users connected through it can't reach it. Check the server is on, and #{how}"
     end
+    background ? (background.alerts = found) : found
   rescue ServerProbe::NotPermitted => e
-    { "service_down:#{node.name}:ping" => "Exit node #{node.name} can't ping (#{e.message}): its servers' Monitor checks don't run. " \
-                                        'Deploying sets it (vpn:ping: net.ipv4.ping_group_range in /etc/sysctl.d)' }
+    found = { "service_down:#{node.name}:ping" => "Exit node #{node.name} can't ping (#{e.message}): its servers' Monitor checks don't run. " \
+                                                'Deploying sets it (vpn:ping: net.ipv4.ping_group_range in /etc/sysctl.d)' }
+    background ? (background.alerts = found) : found
   end
 
   # a systemd unit's ActiveState; nil where it isn't installed (development)
