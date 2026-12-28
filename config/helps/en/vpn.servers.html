@@ -10,14 +10,15 @@ target: Server
 <h3>The list</h3>
 <ul>
 <li><strong>Name</strong> and <strong>Description</strong>.</li>
-<li><strong>Security groups</strong>: the groups given access to it; their enabled members reach it. A disabled group, or access disabled, says so.</li>
 <li><strong>Enabled</strong>: a disabled server is reached by nobody.</li>
+<li><strong>Security groups</strong>: the groups given access to it; their enabled members reach it. A disabled group, or access disabled, says so.</li>
 <li><strong>IPv4</strong> and <strong>IPv6</strong>: its address. A single host (<code>10.0.2.15</code>) or a whole network (<code>10.0.2.0/24</code>) to grant every address in it.</li>
 <li><strong>DNS name</strong>: a short name for <strong>VPN names</strong> (see <a href="#help:vpn.names">VPN names</a>, and which servers should have one): <code>alex-home</code> is reached as <code>alex-home.vpn</code> on the devices that use them. Lowercase letters, digits and hyphens, with dots between parts (<code>nas.home</code>); each server its own. Blank: the server has no name. A server behind NAT is named at its tunnel address on each exit node; a server whose address is a network can't be named.</li>
-<li><strong>Tunnel (behind NAT)</strong>: for a server the exit nodes can't reach by its address (see <a href="#help:vpn.nat">A network behind NAT</a>).</li>
 <li><strong>Reached through</strong>: a machine on the network behind a server behind NAT, reached through that server's tunnel at its own address (see <a href="#help:vpn.nat">A network behind NAT</a>). Blank: reached directly.</li>
-<li><strong>Monitor</strong>: how the exit nodes check it answers (see <strong>Monitor</strong> below); blank: not checked.</li>
+<li><strong>Tunnel (NAT)</strong>: ticked for a server behind NAT, one with a WireGuard tunnel to the exit nodes because they can't reach it by its address (see <a href="#help:vpn.nat">A network behind NAT</a>).</li>
 <li><strong>Tunnel up</strong>: behind NAT, its tunnel to each exit node. <strong>up (3/3)</strong>; <strong>down: helsinki (40 minutes ago)</strong> when an exit node has had no handshake from it for 15 minutes (users on that node can't reach it); <strong>never connected</strong> until the server is set up. Rest the pointer on it for each node's last handshake. Not up: <strong>Tunnel check</strong> on its menu says why.</li>
+<li><strong>Monitor</strong>: how the exit nodes check it answers (see <strong>Monitor</strong> below); blank: not checked.</li>
+<li><strong>Reached by</strong>: how many ways users reach it now (one per user and group); the count opens them (see <a href="#help:vpn.access">Who can reach what</a>).</li>
 </ul>
 
 <h3>A server behind NAT: its menu</h3>

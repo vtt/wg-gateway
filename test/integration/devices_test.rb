@@ -396,7 +396,7 @@ class DevicesTest < ScaffoldTestCase
     assert_not WireguardConfig.new(configurable: @bob).authorized_for?(@admin.tap { it.simulated_user = @alice }, 'update')
   end
 
-  test 'Add tunnel (behind NAT): a server\'s context menu, until it has one; its column then links to it; site admins only' do
+  test 'Add tunnel (behind NAT): a server\'s context menu, until it has one; its column then ticked; site admins only' do
     home = Server.create!(name: 'home-server')
     sign_in(@alice, PASSWORD)
     assert_includes [ 403, 404 ], scaffold(:post, Server.vs_member_path('add_tunnel', id: home.id)).status
@@ -405,14 +405,13 @@ class DevicesTest < ScaffoldTestCase
     sign_in(@admin, PASSWORD)
     row = -> { scaffold(:get, '/en/servers').body.dig('_scaffold_', 'items').find { it['id'] == home.id } }
     assert row.call['_actions_']['add_tunnel']
-    assert_nil row.call.dig('wireguard_config', 'link'), 'nothing to open yet'
+    assert_equal false, row.call.dig('wireguard_config', 'value'), 'none yet'
 
     added = scaffold(:post, Server.vs_member_path('add_tunnel', id: home.id))
     assert_equal 201, added.status
     tunnel = home.reload.wireguard_config
     assert_equal [ @hub1, @hub2 ].map(&:id).sort, tunnel.wireguard_peers.pluck(:node_id).sort, 'a peer of every node'
-    assert_equal tunnel.id, row.call.dig('wireguard_config', 'id')
-    assert row.call.dig('wireguard_config', 'link')
+    assert_equal true, row.call.dig('wireguard_config', 'value')
     assert_not row.call['_actions_']['add_tunnel'], 'once'
 
     assert row.call['_actions_']['edit_tunnel']

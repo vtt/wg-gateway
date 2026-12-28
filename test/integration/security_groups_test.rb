@@ -139,6 +139,19 @@ class SecurityGroupsTest < ScaffoldTestCase
     assert_includes body.dig('_scaffold_', 'items').find { it['name']['value'] == VPNGroup::ADMINISTRATORS }.keys, 'children'
   end
 
+
+  test 'the Servers list: its columns in order; Tunnel (NAT) a checkbox, Yes or No on Show' do
+    WireguardConfig.create!(configurable: @app2)
+    sign_in(@admin, PASSWORD)
+    body = scaffold(:get, '/en/servers').body['_scaffold_']
+    assert_equal %w[name description enabled security_groups ipv4 ipv6 dns_name via_server wireguard_config tunnel_status monitor access_paths audits],
+                 body['items'].first.keys.drop(1).first(13)
+    assert_equal [ 'Tunnel (NAT)', 'checkbox' ], body['config']['columns']['wireguard_config'].values_at('label', 'ui')
+    assert_equal({ 'app1' => false, 'app2' => true }, body['items'].to_h { [ it['name']['value'], it['wireguard_config']['value'] ] })
+    show = scaffold(:get, "/en/servers/#{@app2.id}").body
+    assert_equal 'Yes', (show['_panel_'] || show['_scaffold_'])['components'].find { it['column'] == 'wireguard_config' }['value']
+  end
+
   private
 
   def user(login, admin: false) = VueScaffold::User.create!(login:, name: login.capitalize, email: "#{login}@example.invalid", password: PASSWORD, admin:)
