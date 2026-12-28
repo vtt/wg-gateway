@@ -130,14 +130,14 @@ class Server < ApplicationRecord
     end
 
     # whether it has a tunnel (behind NAT): a checkbox, the page's at once
-    def server_wireguard_config_column(record, _config)
+    def server_nat_tunnel_column(record, _config)
       @server_tunnels ||= WireguardConfig.where(configurable_type: 'Server', configurable_id: Array(@records).map(&:id) | [ record.id ]).pluck(:configurable_id).to_set
       tunnel = @server_tunnels.include?(record.id)
       { value: tunnel, sort_value: tunnel ? 1 : 0 }
     end
 
     # (its Show: the gem shows a hook's value as text)
-    def server_wireguard_config_show_column(record, _config) = record.wireguard_config ? 'Yes' : 'No'
+    def server_nat_tunnel_show_column(record, _config) = record.wireguard_config ? 'Yes' : 'No'
 
     def server_tunnel_status_column(record, _config)
       if (via = record.via_server)
@@ -170,7 +170,7 @@ class Server < ApplicationRecord
         { name: 'vpn.servers', parent: 'vpn', label: 'Servers', icon: 'fa-server', order: 10 }
       ],
       permissions: [ VPNPermission::ACCESS ], # (who reaches it: VPNPermission)
-      list: { columns: %i[name description enabled security_groups ipv4 ipv6 dns_name via_server wireguard_config tunnel_status monitor access_paths], hidden: %i[ipv6], permissions: false }, # (IPv6: hidden until a person ticks it on in Columns; the gem's Permissions column: Security groups says who reaches it, VueScaffold::Permission's own screen the rest)
+      list: { columns: %i[name description enabled security_groups ipv4 ipv6 dns_name via_server nat_tunnel tunnel_status monitor access_paths], hidden: %i[ipv6], permissions: false }, # (IPv6: hidden until a person ticks it on in Columns; the gem's Permissions column: Security groups says who reaches it, VueScaffold::Permission's own screen the rest)
       create: { columns: %i[name description enabled ipv4 ipv6 via_server dns_name monitor monitor_port] },
       columns: {
         via_server: { label: 'Reached through', description: 'A host on the network behind a server behind NAT: that server, whose tunnel reaches it. ' \
@@ -181,7 +181,8 @@ class Server < ApplicationRecord
         monitor_port: { label: 'Monitor port', description: 'TCP only: a port it accepts connections on from the exit nodes (22, 443)' },
         dns_name: { label: 'DNS name', description: "Short, for VPN names: alex-home is reached as alex-home.#{Rails.application.config.x.vpn.dns_zone} (or alex-home alone) on the devices that use them. Blank: no name" },
         security_groups: { label: 'Security groups', description: 'The groups granted access to it: their enabled members reach it (Add to / Remove from security group)' },
-        wireguard_config: { label: 'Tunnel (NAT)', ui: 'checkbox', description: 'Behind NAT: it has a WireGuard tunnel to the exit nodes (Add tunnel, Edit tunnel, Download tunnel on its menu)' },
+        # (a column of its own, not the association: the list shows an association's value as text, never as a checkbox)
+        nat_tunnel: { label: 'Tunnel (NAT)', ui: 'checkbox', description: 'Behind NAT: it has a WireGuard tunnel to the exit nodes (Add tunnel, Edit tunnel, Download tunnel on its menu)' },
         access_paths: { label: 'Reached by', description: 'The ways users reach it now (VPN › User access): each user, through each group; the count opens them' },
         tunnel_status: { label: 'Tunnel up', description: "Behind NAT: its tunnel to each exit node, down when no handshake for #{TUNNEL_DOWN_AFTER.inspect}" }
       },

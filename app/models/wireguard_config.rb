@@ -196,12 +196,13 @@ class WireguardConfig < ApplicationRecord
   end
 
   # allowed_ips (and masquerade) are a server's networks behind it: on its
-  # config's form alone; VPN names a device's
+  # config's form alone; the name (which device) and VPN names a device's
+  # (a server's tunnel is the server's: named after it, its name blank)
   # (made in the server's nested list, or a server's edited); a device's
-  # routes come from its owner's access route
+  # routes come from its owner's access
   def self.vs_form_columns(_action, columns, record:, nesting:)
     server = record ? record.server? : nesting.is_a?(Hash) && nesting['parent'] == 'Server'
-    server ? columns - %w[vpn_dns] : columns - %w[allowed_ips masquerade]
+    server ? columns - %w[name vpn_dns] : columns - %w[allowed_ips masquerade]
   end
 
   # (a private model answers for its records too: the same rule)

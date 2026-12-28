@@ -405,13 +405,13 @@ class DevicesTest < ScaffoldTestCase
     sign_in(@admin, PASSWORD)
     row = -> { scaffold(:get, '/en/servers').body.dig('_scaffold_', 'items').find { it['id'] == home.id } }
     assert row.call['_actions_']['add_tunnel']
-    assert_equal false, row.call.dig('wireguard_config', 'value'), 'none yet'
+    assert_equal false, row.call.dig('nat_tunnel', 'value'), 'none yet'
 
     added = scaffold(:post, Server.vs_member_path('add_tunnel', id: home.id))
     assert_equal 201, added.status
     tunnel = home.reload.wireguard_config
     assert_equal [ @hub1, @hub2 ].map(&:id).sort, tunnel.wireguard_peers.pluck(:node_id).sort, 'a peer of every node'
-    assert_equal true, row.call.dig('wireguard_config', 'value')
+    assert_equal true, row.call.dig('nat_tunnel', 'value')
     assert_not row.call['_actions_']['add_tunnel'], 'once'
 
     assert row.call['_actions_']['edit_tunnel']
@@ -420,6 +420,7 @@ class DevicesTest < ScaffoldTestCase
     panel = form.body['_panel_']
     assert_equal home.id, panel['id'], 'opened under the server\'s row (the client finds it by this id)'
     assert_includes panel['components'].map { it['column'] }, 'allowed_ips'
+    assert_not_includes panel['components'].map { it['column'] }, 'name', 'a device\'s: the tunnel is named after its server'
     update = panel['buttons'].find { it['method'] == 'PUT' }
     assert_equal WireguardConfig.vs_member_path(id: tunnel.id), update['url'], 'saved on the tunnel'
     assert_equal 200, scaffold(:put, update['url'], { allowed_ips: [ '192.168.201.1/32' ], lock_version: tunnel.reload.lock_version }).status
