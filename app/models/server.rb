@@ -129,6 +129,24 @@ class Server < ApplicationRecord
       { value: names.join(', '), sort_value: names.join(', ').downcase }
     end
 
+    # its address, colored by its Monitor: green while every exit node gets an
+    # answer, red while one doesn't (its server_unreachable alerts open: the
+    # nodes and since when on the pointer); no Monitor: as it is. The page's
+    # alerts at once
+    def server_ipv4_column(record, _config)
+      value = VueScaffold::Model.client_value(Server, 'ipv4', record.ipv4)
+      return { value: value } if record.monitor.blank? || value.blank?
+
+      # (server_unreachable:<server id>:<node>: VPNAlerts.reachability)
+      @server_unanswered ||= VueScaffold::Alert.open.where(kind: 'server_unreachable').order(:key).pluck(:key, :opened_at)
+                                               .map { |key, at| [ *key.split(':', 3).drop(1), at ] }.group_by(&:first)
+      down = @server_unanswered.fetch(record.id, [])
+      ago = ->(at) { "#{ActionController::Base.helpers.time_ago_in_words(at)} ago" }
+      css, tooltip = down.empty? ? [ 'has-text-success', "Answering its Monitor (#{record.monitor_label}) from every exit node" ] :
+                                   [ 'has-text-danger', "Not answering its Monitor (#{record.monitor_label}) from #{down.map { |_, node, at| "#{node} (since #{ago.(at)})" }.join(', ')}" ]
+      { value:, html: %(<span class="#{css}" title="#{ERB::Util.h(tooltip)}">#{ERB::Util.h(value)}</span>) }
+    end
+
     # whether it has a tunnel (behind NAT): a checkbox, the page's at once
     def server_nat_tunnel_column(record, _config)
       @server_tunnels ||= WireguardConfig.where(configurable_type: 'Server', configurable_id: Array(@records).map(&:id) | [ record.id ]).pluck(:configurable_id).to_set

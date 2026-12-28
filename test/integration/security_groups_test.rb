@@ -174,6 +174,24 @@ class SecurityGroupsTest < ScaffoldTestCase
     assert_equal %w[app1], found.('app1'), 'the name still'
   end
 
+
+  test 'the Servers list colors a monitored server\'s IPv4: green answering, red not (its nodes on the pointer); unmonitored as it is' do
+    @app1.update!(monitor: 'ping')
+    @app2.update!(monitor: 'ping')
+    VueScaffold::Alert.create!(key: "server_unreachable:#{@app2.id}:hub2", kind: 'server_unreachable', node: 'hub2', level: 'critical', message: 'down',
+                               opened_at: 5.minutes.ago, raised_at: 5.minutes.ago)
+    plain = Server.create!(name: 'plain', ipv4: '203.0.113.13')
+    sign_in(@admin, PASSWORD)
+    cells = scaffold(:get, '/en/servers').body.dig('_scaffold_', 'items').to_h { [ it['name']['value'], it['ipv4'] ] }
+    assert_match(/class="has-text-success"[^>]*>203\.0\.113\.11</, cells['app1']['html'])
+    assert_match(/class="has-text-danger" title="Not answering its Monitor \(ping\) from hub2 \(since 5 minutes ago\)">203\.0\.113\.12</, cells['app2']['html'])
+    assert_equal '203.0.113.12', cells['app2']['value'], 'its value still the address (sorted, copied)'
+    assert_nil cells['plain']['html'], 'no Monitor: no color'
+    assert_equal '203.0.113.13', cells['plain']['value']
+    VueScaffold::Alert.update_all(cleared_at: Time.current)
+    assert_match(/has-text-success/, scaffold(:get, '/en/servers').body.dig('_scaffold_', 'items').find { it['name']['value'] == 'app2' }['ipv4']['html'], 'cleared: green again')
+  end
+
   private
 
   def user(login, admin: false) = VueScaffold::User.create!(login:, name: login.capitalize, email: "#{login}@example.invalid", password: PASSWORD, admin:)
