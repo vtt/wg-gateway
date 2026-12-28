@@ -9,6 +9,11 @@
 # It belongs_to its team, so the team's grants with descendants reach it
 # (a team's security group reads its routes). A deleted team or group takes
 # its routes (dependent: :destroy; the foreign keys too).
+#
+# Its group holds the site-wide dashboard (Home: its members' access and
+# tunnels), as Create security group and the Pritunl import give it: a
+# route added by hand gives it too, and saving one gives it back to a group
+# that lost it (one held but disabled is left as an administrator set it).
 class AccessRoute < ApplicationRecord
   scaffold :auditing
   include NodeSyncTrigger
@@ -28,6 +33,7 @@ class AccessRoute < ApplicationRecord
 
   validates :group_id, uniqueness: { scope: :team_id, message: 'already has an access route to this team' }, if: -> { team_id && group_id }
   validate :period
+  after_save :grant_dashboard
 
   def to_label = "#{group&.to_label} → #{team&.to_label}"
 
@@ -47,6 +53,14 @@ class AccessRoute < ApplicationRecord
   def active? = enabled? && (starts_at.nil? || starts_at.past?) && (expires_at.nil? || expires_at.future?)
 
   private
+
+  # (no check of who saves the route: the dashboard comes with reaching servers)
+  def grant_dashboard
+    return unless group
+
+    attributes = Team.dashboard_permission_attributes
+    group.permissions.find_or_create_by!(attributes.slice(:name, :item_type, :item_id)) { it.assign_attributes(attributes) }
+  end
 
   def period
     errors.add(:expires_at, 'must be after it starts') if starts_at && expires_at && expires_at <= starts_at

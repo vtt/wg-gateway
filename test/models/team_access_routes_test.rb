@@ -17,6 +17,21 @@ class TeamAccessRoutesTest < ActiveSupport::TestCase
     AccessRoute.create!(team: @web, group: @alices)
   end
 
+  test "a route gives its group the dashboard (Home), once; saved again gives it back; a disabled one is left disabled" do
+    dashboard = ->(group) { group.permissions.where(name: 'dashboard', item_type: nil, item_id: nil) }
+    assert_equal 1, dashboard.(@alices).count, 'a route made by hand'
+    AccessRoute.create!(team: Team.create!(name: 'ops'), group: @alices)
+    assert_equal 1, dashboard.(@alices).count, 'once'
+
+    dashboard.(@alices).destroy_all
+    @alices.access_routes.first.update!(description: 'saved again')
+    assert_equal 1, dashboard.(@alices).count, 'given back'
+
+    dashboard.(@alices).update_all(enabled: false)
+    @alices.access_routes.first.update!(description: 'and again')
+    assert_equal [ false ], dashboard.(@alices).pluck(:enabled), 'as an administrator left it'
+  end
+
   test 'a team grant reaches every server in the team, and those added later' do
     assert_equal %w[app1 app2], @alice.accessible_servers.order(:name).pluck(:name)
     Server.create!(name: 'app3', teams: [ @web ], ipv4: '203.0.113.13')
