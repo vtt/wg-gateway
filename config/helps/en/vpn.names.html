@@ -30,6 +30,7 @@ access: signed_in
 <thead><tr><th>Kind of server</th><th>Give it a DNS name?</th></tr></thead>
 <tbody>
 <tr><td><strong>Behind NAT</strong> (a home server)</td><td><strong>Yes: its main use.</strong> Its address differs on each exit node (<code>10.101.0.4</code> through one, <code>10.102.0.4</code> through another), so no public record could be right. Only the node's own answer is.</td></tr>
+<tr><td><strong>A machine behind a server behind NAT</strong> (<code>192.168.203.10</code> on the home network)</td><td><strong>Yes.</strong> Make it a server <strong>Reached through</strong> the one behind NAT (see <a href="#help:vpn.nat">A network behind NAT</a>): its name answers with its own address, through the tunnel.</td></tr>
 <tr><td><strong>A private address</strong> only the exit nodes reach (<code>10.0.2.15</code> on a node's own network)</td><td><strong>Often.</strong> Public DNS could hold a private address, but that publishes the internal layout, and a private DNS on that network can't usually be reached from users' devices. A DNS name gives <code>ssh db1</code> without either.</td></tr>
 <tr><td><strong>A public address with a public name</strong> (<code>web.example.org</code>)</td><td><strong>No: use its public name.</strong> It already works, with or without VPN names, and the VPN still carries the traffic (the server's address is in the device's routes). Leave its DNS name blank.</td></tr>
 </tbody>
@@ -47,7 +48,7 @@ access: signed_in
 <h3>If a name doesn't resolve</h3>
 <ul>
 <li>The device must have <strong>VPN names</strong> ticked, and its tunnels a download made since (Home shouldn't say <strong>download again</strong>).</li>
-<li>The server must have a <strong>DNS name</strong>, be enabled, and have a single address (or a tunnel, behind NAT).</li>
+<li>The server must have a <strong>DNS name</strong>, be enabled, and have a single address (or a tunnel, behind NAT). Reached through a tunnel: that tunnel must be enabled and its server too.</li>
 <li>Ask the exit node directly. Connected through <code>helsinki</code> (tunnel address <code>10.102.0.1</code>): <code>nslookup alex-home.vpn 10.102.0.1</code>. An answer there but not otherwise means the device isn't using the node's DNS: download its config again.</li>
 <li>Nothing resolves at all while connected: that node's name service may be down. Connect through another node, and tell an administrator (Home's <strong>Services</strong> shows <strong>DNSMasq</strong> on each node: the VPN names service).</li>
 </ul>

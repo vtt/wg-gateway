@@ -214,7 +214,7 @@ class Node < ApplicationRecord
                                .pluck('wireguard_configs.configurable_id', :ipv4, :ipv6)
                                .group_by(&:first).transform_values { |rows| rows.flat_map { |_, ipv4, ipv6| [ ipv4, ipv6 ] }.compact }
     servers = by_first.(TeamServer.where(team_id: teams.map(&:id)).pluck(:team_id, :server_id))
-    destinations = Server.enabled.where(id: servers.values.flatten.uniq).includes(wireguard_config: :wireguard_peers)
+    destinations = Server.enabled.where(id: servers.values.flatten.uniq).with_destinations
                          .to_h { [ it.id, it.destinations_on(self) ] }
 
     teams.filter_map do |team|
@@ -235,7 +235,7 @@ class Node < ApplicationRecord
     peers.select { it.wireguard_config.configurable.enabled? }
          .group_by { it.wireguard_config.configurable }
          .flat_map do |user, user_peers|
-           destinations = Server.accessible_by(user).includes(wireguard_config: :wireguard_peers)
+           destinations = Server.accessible_by(user).with_destinations
                                 .flat_map { it.destinations_on(self) }.uniq
            user_peers.map { [ it, destinations ] }
          end.to_h

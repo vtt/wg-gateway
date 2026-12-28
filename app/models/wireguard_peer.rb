@@ -198,7 +198,7 @@ class WireguardPeer < ApplicationRecord
   # servers they reach loaded once (the same for every device of theirs;
   # only their addresses behind NAT differ by node)
   def self.device_routes(user, nodes)
-    servers = Server.accessible_by(user).includes(wireguard_config: :wireguard_peers).to_a
+    servers = Server.accessible_by(user).with_destinations.to_a
     nodes.uniq.to_h { |node| [ node.id, servers.flat_map { it.destinations_on(node) }.uniq ] }
   end
 

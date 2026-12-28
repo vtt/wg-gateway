@@ -9,7 +9,9 @@
 #                      address is allowed in their firewalls, so any node
 #                      reaches a server at its own ipv4 / ipv6; a server
 #                      behind NAT (none of its own) peers with the nodes
-#                      instead, and is reached at its tunnel address on each
+#                      instead, and is reached at its tunnel address on each;
+#                      a host on the network behind it may be a server of its
+#                      own (via_server: reached through that tunnel)
 #   nodes              the hubs (exit nodes): each runs one WireGuard interface,
 #                      hands out tunnel addresses from its own subnets, and
 #                      restricts what each peer may reach with iptables
@@ -75,6 +77,7 @@ class CreateVPNSchema < ActiveRecord::Migration[8.1]
       t.inet :ipv4 # the addresses the nodes reach it at; none behind NAT (its tunnel addresses then)
       t.inet :ipv6
       t.string :dns_name # its name in the nodes' resolver (VPN names: <dns_name>.<zone>); none: not named
+      t.references :via_server, type: :uuid, index: true, foreign_key: { to_table: :servers, on_delete: :restrict } # reached through that server's tunnel (behind NAT): its address in the networks behind it
       t.string :monitor # how each exit node checks it answers (VPNAlerts.reachability): ping, or tcp (a connect to monitor_port); none: not checked
       t.integer :monitor_port
       t.integer :lock_version, null: false, default: 0
@@ -84,6 +87,7 @@ class CreateVPNSchema < ActiveRecord::Migration[8.1]
       t.check_constraint "dns_name IS NULL OR dns_name ~ '^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)*$'", name: 'servers_dns_name_format'
       t.check_constraint 'ipv4 IS NULL OR family(ipv4) = 4', name: 'servers_ipv4_family'
       t.check_constraint 'ipv6 IS NULL OR family(ipv6) = 6', name: 'servers_ipv6_family'
+      t.check_constraint 'via_server_id IS NULL OR via_server_id <> id', name: 'servers_via_other'
       t.check_constraint "monitor IS NULL OR monitor IN ('ping', 'tcp')", name: 'servers_monitor_kind'
       t.check_constraint "(monitor IS NOT DISTINCT FROM 'tcp') = (monitor_port IS NOT NULL) AND (monitor_port IS NULL OR monitor_port BETWEEN 1 AND 65535)", name: 'servers_monitor_port'
     end

@@ -39,7 +39,21 @@ PostDown = iptables -D FORWARD -i %i -j ACCEPT; iptables -D FORWARD -o %i -j ACC
 </ul>
 
 <h3>Watching it</h3>
-<p>The Servers list's <strong>Tunnel up</strong> shows the server's tunnel to each exit node. <strong>Devices › Connections</strong> keeps its tunnels' connections and disconnections, for when it went down and came back. When it isn't up, <strong>Tunnel check</strong> on the server's menu goes through it step by step: the server and its tunnel enabled, its copy downloaded and up to date (each download is recorded), each exit node's last handshake with what to run on the server, and its teams. One down for 15 minutes, on a node it has connected through before, raises an alert (<strong>Replication › Alerts</strong>), emailed to the site admins as replication's are. The exit nodes also raise one when their WireGuard interface or VPN names resolver stops, or their sync keeps failing.</p>
+<p>The Servers list's <strong>Tunnel up</strong> shows the server's tunnel to each exit node. <strong>Devices › Connections</strong> keeps its tunnels' connections and disconnections, for when it went down and came back. When it isn't up, <strong>Tunnel check</strong> on the server's menu goes through it step by step: the server and its tunnel enabled, its copy downloaded and up to date (each download is recorded), each exit node's last handshake with what to run on the server, and its teams. One down for 15 minutes, on a node it has connected through before, raises an alert (Home's <strong>Alerts</strong>, <strong>Maintenance › Alerts</strong>), emailed to the site's address (the <code>site_email</code> setting). The exit nodes also raise one when their WireGuard interface or VPN names resolver stops, or their sync keeps failing.</p>
+
+<h3>A machine behind it as a server of its own: Reached through</h3>
+<p>Users given the server reach everything in its <strong>Allowed IPs</strong>, by address. To give one machine behind it a name, teams and a <strong>Monitor</strong> of its own (say <code>192.168.203.10</code>, as <code>dev.vpn</code>), make it a server:</p>
+<ol>
+<li>Its address must be in the tunnel's <strong>Allowed IPs</strong> (<code>192.168.203.10/32</code>, or the network around it), with <strong>Masquerade</strong> ticked unless the network's router routes the tunnel subnets back. Download the tunnel again for the machine after changing them.</li>
+<li>On <strong>Servers</strong>, choose <strong>New</strong>: its <strong>IPv4</strong> (<code>192.168.203.10</code>), <strong>Reached through</strong> the server behind NAT, a <strong>DNS name</strong> (<code>dev</code>), and save. Put it in a team.</li>
+</ol>
+<ul>
+<li>The groups with a route to its team reach that address alone, not the rest of the tunnel's networks; the groups with a route to the tunnel's own server still reach all of them, this machine included.</li>
+<li>Its name answers with its own address, on every exit node the tunnel is up on. Users' devices get its address as a route like any server's (they download again when it's new to them, as the access email says).</li>
+<li>It's reached only while the tunnel is: the Servers list's <strong>Tunnel up</strong> shows <strong>through home: up (3/3)</strong>, the tunnel's state. Its <strong>Monitor</strong> checks it through the tunnel.</li>
+<li>One level only: a server reached through another has no tunnel of its own, and nothing is reached through it. While servers are reached through a tunnel, its <strong>Allowed IPs</strong> must keep their addresses, and the tunnel and its server can't be deleted: the forms say which server is in the way.</li>
+<li>Add the address to the tunnel first, then the server: a server already at that address (reached directly) is refused by the tunnel. Change it to <strong>Reached through</strong> after moving its address out of the way, or make it again.</li>
+</ul>
 
 <h3>Choosing the allowed IPs</h3>
 <p>Prefer single hosts (<code>192.168.201.10/32</code>) or an unusual range. A common one such as <code>192.168.1.0/24</code> or <code>192.168.0.0/24</code> clashes with users' own home networks: their devices would send that traffic to the VPN instead of their own printer or router. They can't overlap an exit node's tunnel subnet, another server's address, or another tunnel's networks; the form says what they clash with.</p>

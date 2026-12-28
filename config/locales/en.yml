@@ -29,3 +29,7 @@
 
 en:
   hello: "Hello world"
+  activerecord:
+    attributes:
+      server:
+        via_server: "Reached through" # (its errors: "Reached through home's tunnel doesn't hold ...")

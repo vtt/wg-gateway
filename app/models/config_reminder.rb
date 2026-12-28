@@ -42,7 +42,7 @@ module ConfigReminder
   # the servers behind the routes a copy lacks (on its node), by name
   def servers_for(peer, routes)
     user = peer.wireguard_config.configurable
-    Server.accessible_by(user).includes(wireguard_config: :wireguard_peers).order(:name)
+    Server.accessible_by(user).with_destinations.order(:name)
           .select { (it.destinations_on(peer.node).map(&:to_s) & routes).any? }.map(&:name)
   end
 end

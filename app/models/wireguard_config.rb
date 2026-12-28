@@ -58,6 +58,8 @@ class WireguardConfig < ApplicationRecord
   validates :persistent_keepalive, numericality: { only_integer: true, in: 1..65_535 }, allow_nil: true
   validate :keys
   validate :allowed_ips_for_servers_only
+  validate :reached_servers_held, if: :server?
+  before_destroy :keep_for_reached_servers, if: :server?
   validates :masquerade, absence: { message: 'is for servers only' }, unless: :server?
   validates :vpn_dns, absence: { message: 'is for devices only' }, unless: :device?
   validate :device_limit, on: :create, if: :device?
@@ -376,10 +378,32 @@ class WireguardConfig < ApplicationRecord
       self.class.networks_overlapping(cidr).where.not(id:).includes(:configurable).each do
         errors.add(:allowed_ips, "#{cidr} overlaps the networks behind server #{it.configurable&.name}")
       end
-      Server.addressed_in(cidr).where.not(id: (configurable_id if server?)).order(:name).each do
+      # (a server reached through this tunnel: meant to be in its networks)
+      held = Server.addressed_in(cidr)
+      held = held.where.not(id: configurable_id).where('servers.via_server_id IS DISTINCT FROM ?', configurable_id) if server?
+      held.order(:name).each do
         errors.add(:allowed_ips, "#{cidr} holds server #{it.name}'s address: its traffic would go into this tunnel")
       end
     end
+  end
+
+  # a server's tunnel: the servers reached through it (Server#via_server)
+  # stay in its networks, and it stays while they're there
+  def reached_servers_held
+    networks = Array(allowed_ips).map { IPAddr.new(self.class.cidr(it)) }
+    Server.where(via_server_id: configurable_id).order(:name).each do |server|
+      [ server.ipv4, server.ipv6 ].compact.reject { |address| networks.any? { it.include?(address) && it.prefix <= address.prefix } }.each do
+        errors.add(:allowed_ips, "must still hold #{self.class.cidr(it)}: server #{server.name} is reached through this tunnel")
+      end
+    end
+  end
+
+  def keep_for_reached_servers
+    names = Server.where(via_server_id: configurable_id).order(:name).pluck(:name)
+    return if names.empty?
+
+    errors.add(:base, "#{names.join(', ')} #{names.size == 1 ? 'is' : 'are'} reached through this tunnel: change their Reached through first")
+    throw :abort
   end
 
   def device_limit

@@ -68,17 +68,19 @@ module VPNAlerts
     node = Node.local or return {}
     return {} unless node.enabled
 
-    servers = Server.enabled.where.not(monitor: nil).order(:name).to_h { [ it, it.monitor_probes(node) ] }.reject { |_, probes| probes.empty? }
+    servers = Server.enabled.where.not(monitor: nil).with_destinations.order(:name).to_h { [ it, it.monitor_probes(node) ] }.reject { |_, probes| probes.empty? }
     answered = servers.empty? ? Set.new : ServerProbe.answered(servers.values.flatten(1))
     misses.slice!(*servers.keys.map(&:id))
     servers.each_with_object({}) do |(server, probes), alerts|
       next misses.delete(server.id) if probes.any? { answered.include?(it) }
       next if (misses[server.id] += 1) < MISSES
 
+      how = server.via_server ? "that #{server.via_server.name} forwards to it (Masquerade on its tunnel) and its firewall lets #{server.via_server.name} through" :
+                                "that its firewall allows #{[ node.ipv4, node.ipv6 ].compact.join(' and ')} (#{node.name}'s address)"
       alerts["server_unreachable:#{server.id}:#{node.name}"] =
-        "Server #{server.name} (#{probes.map(&:first).join(', ')}) doesn't answer #{server.monitor_tcp? ? "on TCP port #{server.monitor_port}" : 'ping'} " \
-        "from exit node #{node.name}: users connected through it can't reach it. Check the server is on, " \
-        "and that its firewall allows #{[ node.ipv4, node.ipv6 ].compact.join(' and ')} (#{node.name}'s address)"
+        "Server #{server.name} (#{probes.map(&:first).join(', ')}#{", through #{server.via_server.name}'s tunnel" if server.via_server}) " \
+        "doesn't answer #{server.monitor_tcp? ? "on TCP port #{server.monitor_port}" : 'ping'} " \
+        "from exit node #{node.name}: users connected through it can't reach it. Check the server is on, and #{how}"
     end
   rescue ServerProbe::NotPermitted => e
     { "service_down:#{node.name}:ping" => "Exit node #{node.name} can't ping (#{e.message}): its servers' Monitor checks don't run. " \

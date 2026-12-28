@@ -6,6 +6,15 @@
 # several or none: it's reached only through them, by the groups with an
 # access route to an enabled team it's in (in no team: by nobody).
 #
+# A host on the network behind a server behind NAT may be a server of its
+# own, reached through that server's tunnel (via_server): its own address
+# inside the tunnel's networks (allowed_ips), reached there through every
+# node while that tunnel is up and enabled. Its own name (VPN names), its own
+# teams (a group may reach it without the rest of the network behind the
+# tunnel; the tunnel's own teams still reach every address in its networks,
+# this one too) and its own Monitor. One level: a server reached through
+# another has no tunnel of its own, and none is reached through it.
+#
 # Read by the groups that may read one of its teams' links (a group granted
 # read on a team and below it: the gem passes grants down belongs_to, and a
 # server belongs to no team), as well as by its own grants (VPN:
@@ -17,9 +26,13 @@ class Server < ApplicationRecord
   has_many :team_servers, inverse_of: :server, dependent: :destroy
   has_many :teams, through: :team_servers
   has_one :wireguard_config, as: :configurable, dependent: :destroy # behind NAT only
+  belongs_to :via_server, class_name: 'Server', optional: true, inverse_of: :reached_servers # reached through its tunnel
+  has_many :reached_servers, class_name: 'Server', foreign_key: :via_server_id, inverse_of: :via_server, dependent: :restrict_with_error, validate: false
   has_many :access_paths, -> { where(status: 'active') }, inverse_of: :server # (who reaches it now, and how: a view)
 
   scope :enabled, -> { where(enabled: true) }
+  # what destinations_on reads, loaded once (its tunnel, the one it's reached through)
+  scope :with_destinations, -> { includes(wireguard_config: :wireguard_peers, via_server: { wireguard_config: :wireguard_peers }) }
   # the servers whose own address overlaps network (a CIDR)
   scope :addressed_in, ->(network) { where('servers.ipv4 && CAST(:network AS inet) OR servers.ipv6 && CAST(:network AS inet)', network: network.to_s) }
   # the servers a user may reach now: in an enabled team one of their
@@ -62,17 +75,20 @@ class Server < ApplicationRecord
   validates :dns_name, format: { with: DNS_NAME, message: 'is lowercase letters, digits and hyphens (dots between parts), each part at most 63, not starting or ending with a hyphen' },
                        length: { maximum: 200 }, uniqueness: true, allow_nil: true
   validate :address_families
+  validate :reached_through, if: :via_server_id
 
   def to_label = name
 
   # what a node checks: [ address, port (nil: a ping) ] for each of its own
   # addresses in a family the node has (its public ipv4 / ipv6); none when
   # not monitored, or the node can't (an IPv6 server, a node without IPv6)
+  # (reached through a tunnel: its addresses while that tunnel is up on the
+  # node, through it, whatever the node's own families)
   def monitor_probes(node)
     return [] unless monitor && enabled
 
-    [ ([ ipv4 ] if node.ipv4), ([ ipv6 ] if node.ipv6) ].flatten.compact.select { it.prefix == (it.ipv4? ? 32 : 128) }
-                                                       .map { [ it.to_s, monitor_port ] }
+    addresses = via_server_id ? (destinations_on(node).any? ? [ ipv4, ipv6 ] : []) : [ (ipv4 if node.ipv4), (ipv6 if node.ipv6) ]
+    addresses.compact.select { it.prefix == (it.ipv4? ? 32 : 128) }.map { [ it.to_s, monitor_port ] }
   end
 
   def monitor_label = monitor_tcp? ? "TCP port #{monitor_port}" : monitor_ping? ? 'ping' : nil
@@ -106,9 +122,17 @@ class Server < ApplicationRecord
   # set up, not down
   def tunnel_down_on(now = Time.current) = Array(tunnel_states(now)).select { |_, state| state == :down }.map { |peer, _| peer.node }
 
-  # the Servers list's Tunnel up column (a server behind NAT only)
+  # the Servers list's Tunnel up column (a server behind NAT; one reached
+  # through it, its tunnel's state, "through <it>: ...")
   module ScaffoldColumns
     def server_tunnel_status_column(record, _config)
+      if (via = record.via_server)
+        cell = server_tunnel_status_column(via, _config)
+        text = "through #{via.name}: #{cell[:value].presence || 'no tunnel'}"
+        css, tooltip = cell[:html].to_s.then { [ it[/class="([^"]*)"/, 1], it[/title="([^"]*)"/, 1] ] }
+        return { value: text, sort_value: cell[:sort_value], html: %(<span#{%( class="#{css}") if css}#{%( title="#{tooltip}") if tooltip}>#{ERB::Util.h(text)}</span>) }
+      end
+
       states = record.tunnel_states
       return { value: '', sort_value: 0 } if states.nil?
       return { value: 'no exit node', sort_value: 0 } if states.empty?
@@ -131,9 +155,11 @@ class Server < ApplicationRecord
         { name: 'vpn', label: 'VPN', icon: 'fa-network-wired', order: 100 }, # (site admins, and the groups granted these models)
         { name: 'vpn.servers', parent: 'vpn', label: 'Servers', icon: 'fa-server', order: 10 }
       ],
-      list: { columns: %i[name team_servers enabled ipv4 ipv6 dns_name description wireguard_config tunnel_status monitor access_paths] },
-      create: { columns: %i[name description enabled ipv4 ipv6 dns_name monitor monitor_port] },
+      list: { columns: %i[name team_servers enabled ipv4 ipv6 dns_name description wireguard_config via_server tunnel_status monitor access_paths] },
+      create: { columns: %i[name description enabled ipv4 ipv6 via_server dns_name monitor monitor_port] },
       columns: {
+        via_server: { label: 'Reached through', description: 'A host on the network behind a server behind NAT: that server, whose tunnel reaches it. ' \
+                                                              'Its address must be in the networks behind that tunnel (Edit tunnel: Allowed IPs). Blank: reached directly' },
         monitor: { label: 'Monitor', description: 'Each exit node checks it answers, every minute: a ping, or a TCP connect to the port below. ' \
                                                   'An alert (Maintenance › Alerts) when it stops answering a node. Blank: not checked',
                    options: { select: { 'ping' => 'Ping', 'tcp' => 'TCP port' } } },
@@ -389,8 +415,16 @@ class Server < ApplicationRecord
   end
 
   # where it is reached through node, as CIDRs: the routes in a download, the
-  # destinations in the node's iptables rules
+  # destinations in the node's iptables rules. Reached through another
+  # server's tunnel: its own addresses, only while that tunnel is on the
+  # node (the server and its tunnel enabled: the node routes its networks)
   def destinations_on(node)
+    if via_server_id
+      tunnel = via_server&.wireguard_config
+      return [] unless via_server.enabled && tunnel&.active? && tunnel.wireguard_peers.any? { it.node_id == node.id }
+
+      return [ ipv4, ipv6 ].compact.map { self.class.cidr(it) }
+    end
     own = [ ipv4, ipv6 ]
     config = wireguard_config if wireguard_config&.enabled?
     peer = config&.wireguard_peers&.find { it.node_id == node.id }
@@ -398,6 +432,26 @@ class Server < ApplicationRecord
   end
 
   private
+
+  # through a server behind NAT (its tunnel), one level, its own addresses
+  # in that tunnel's networks
+  def reached_through
+    via = via_server
+    tunnel = via&.wireguard_config
+    if via.nil? then return errors.add(:via_server, 'does not exist')
+    elsif via.id == id then return errors.add(:via_server, 'must be another server')
+    elsif tunnel.nil? then return errors.add(:via_server, "#{via.name} has no tunnel (behind NAT): add one first")
+    elsif via.via_server_id then return errors.add(:via_server, "#{via.name} is itself reached through #{via.via_server&.name}: one level only")
+    end
+    errors.add(:via_server, 'is for a server without a tunnel of its own') if wireguard_config
+    errors.add(:via_server, 'is for a server no other server is reached through') if persisted? && reached_servers.exists?
+    addresses = [ ipv4, ipv6 ].compact
+    errors.add(:via_server, 'needs its address (IPv4 or IPv6): the host on the network behind the tunnel') if addresses.empty?
+    networks = Array(tunnel.allowed_ips).map { IPAddr.new(self.class.cidr(it)) }
+    addresses.reject { |address| networks.any? { it.include?(address) && it.prefix <= address.prefix } }.each do
+      errors.add(:via_server, "#{via.name}'s tunnel doesn't hold #{self.class.cidr(it)}: add it to its Allowed IPs (Edit tunnel) first")
+    end
+  end
 
   def monitor_address
     addresses = [ ipv4, ipv6 ].compact
@@ -416,8 +470,9 @@ class Server < ApplicationRecord
       next unless address && errors[column].empty?
 
       Node.overlapping(self.class.cidr(address)).order(:name).each { errors.add(column, "is inside exit node #{it.name}'s tunnel subnet") }
-      # (inside another server's networks: the nodes would send its traffic into that tunnel)
-      WireguardConfig.networks_overlapping(self.class.cidr(address)).where.not(configurable_id: id).includes(:configurable).each do
+      # (inside another server's networks: the nodes would send its traffic
+      # into that tunnel; the tunnel it's reached through: meant so)
+      WireguardConfig.networks_overlapping(self.class.cidr(address)).where.not(configurable_id: [ id, via_server_id ].compact).includes(:configurable).each do
         errors.add(column, "is inside the networks behind server #{it.configurable&.name}")
       end
     end

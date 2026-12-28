@@ -320,14 +320,17 @@ class NodeSync
   def route_changes(current) = (current - routes).map { "del #{it}" } + (routes - current).map { "add #{it}" }
 
   # the resolver's names (dns_path): the servers' DNS names, in the zone, at
-  # the addresses this node reaches them at
+  # the addresses this node reaches them at (one reached through another's
+  # tunnel: its own address, while that tunnel is on this node)
   def dns_hosts
     zone = self.class.settings.dns_zone
     tunnels = peers.select { it.wireguard_config.server? }.index_by { it.wireguard_config.configurable_id }
     single = ->(ip) { ip && ip.prefix == (ip.ipv4? ? 32 : 128) }
     named = {}
     Server.enabled.where.not(dns_name: nil).order(:dns_name).each do |server|
-      peer = tunnels[server.id]
+      next if server.via_server_id && !tunnels.key?(server.via_server_id) # (reached through a tunnel not on this node: not reached here)
+
+      peer = (tunnels[server.id] unless server.via_server_id)
       addresses = (peer ? [ peer.ipv4, peer.ipv6 ] : [ server.ipv4, server.ipv6 ]).select(&single)
       named[server.dns_name] = addresses.map(&:to_s) if addresses.any?
     end
