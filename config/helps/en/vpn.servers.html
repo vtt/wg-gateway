@@ -12,7 +12,7 @@ target: Server
 <li><strong>Name</strong> and <strong>Description</strong>.</li>
 <li><strong>Enabled</strong>: a disabled server is reached by nobody.</li>
 <li><strong>Security groups</strong>: the groups given access to it; their enabled members reach it. A disabled group, or access disabled, says so.</li>
-<li><strong>IPv4</strong> and <strong>IPv6</strong>: its address. A single host (<code>10.0.2.15</code>) or a whole network (<code>10.0.2.0/24</code>) to grant every address in it.</li>
+<li><strong>IPv4</strong> and <strong>IPv6</strong>: its address (IPv6 hidden until you tick it on: right-click a column header, or <strong>Columns...</strong> in the list's menu). A single host (<code>10.0.2.15</code>) or a whole network (<code>10.0.2.0/24</code>) to grant every address in it.</li>
 <li><strong>DNS name</strong>: a short name for <strong>VPN names</strong> (see <a href="#help:vpn.names">VPN names</a>, and which servers should have one): <code>alex-home</code> is reached as <code>alex-home.vpn</code> on the devices that use them. Lowercase letters, digits and hyphens, with dots between parts (<code>nas.home</code>); each server its own. Blank: the server has no name. A server behind NAT is named at its tunnel address on each exit node; a server whose address is a network can't be named.</li>
 <li><strong>Reached through</strong>: a machine on the network behind a server behind NAT, reached through that server's tunnel at its own address (see <a href="#help:vpn.nat">A network behind NAT</a>). Blank: reached directly.</li>
 <li><strong>Tunnel (NAT)</strong>: ticked for a server behind NAT, one with a WireGuard tunnel to the exit nodes because they can't reach it by its address (see <a href="#help:vpn.nat">A network behind NAT</a>).</li>

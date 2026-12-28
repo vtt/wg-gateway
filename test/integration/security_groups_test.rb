@@ -140,13 +140,16 @@ class SecurityGroupsTest < ScaffoldTestCase
   end
 
 
-  test 'the Servers list: its columns in order; Tunnel (NAT) a checkbox, Yes or No on Show' do
+  test 'the Servers list: its columns in order, IPv6 hidden until shown; Tunnel (NAT) a checkbox, Yes or No on Show' do
     WireguardConfig.create!(configurable: @app2)
     sign_in(@admin, PASSWORD)
     body = scaffold(:get, '/en/servers').body['_scaffold_']
     assert_equal %w[name description enabled security_groups ipv4 ipv6 dns_name via_server wireguard_config tunnel_status monitor access_paths audits],
                  body['items'].first.keys.drop(1).first(13)
     assert_equal [ 'Tunnel (NAT)', 'checkbox' ], body['config']['columns']['wireguard_config'].values_at('label', 'ui')
+    assert_equal %w[ipv6], body.dig('preferences', 'hidden_columns'), 'IPv6 hidden by default'
+    assert_equal 200, scaffold(:put, "/en/#{Server.vs_path}/preferences", hidden_columns: []).status # (Show all columns)
+    assert_empty scaffold(:get, '/en/servers').body.dig('_scaffold_', 'preferences', 'hidden_columns'), 'their choice kept'
     assert_equal({ 'app1' => false, 'app2' => true }, body['items'].to_h { [ it['name']['value'], it['wireguard_config']['value'] ] })
     show = scaffold(:get, "/en/servers/#{@app2.id}").body
     assert_equal 'Yes', (show['_panel_'] || show['_scaffold_'])['components'].find { it['column'] == 'wireguard_config' }['value']
