@@ -183,6 +183,10 @@ class Server < ApplicationRecord
       permissions: [ VPNPermission::ACCESS ], # (who reaches it: VPNPermission)
       list: { columns: %i[name description enabled security_groups ipv4 ipv6 dns_name via_server nat_tunnel tunnel_status monitor access_paths], hidden: %i[ipv6], permissions: false }, # (IPv6: hidden until a person ticks it on in Columns; the gem's Permissions column: Security groups says who reaches it, VueScaffold::Permission's own screen the rest)
       create: { columns: %i[name description enabled ipv4 ipv6 via_server dns_name monitor monitor_port] },
+      # (the text box: its free text, and its addresses as text, 10.0.2.15 or
+      # 10.0.2.0/24, a part of one matching too; Monitor, an enumeration, in
+      # the advanced search)
+      search: { text: %i[name description dns_name ipv4 ipv6] },
       columns: {
         via_server: { label: 'Reached through', description: 'A host on the network behind a server behind NAT: that server, whose tunnel reaches it. ' \
                                                               'Its address must be in the networks behind that tunnel (Edit tunnel: Allowed IPs). Blank: reached directly' },

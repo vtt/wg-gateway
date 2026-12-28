@@ -161,6 +161,19 @@ class SecurityGroupsTest < ScaffoldTestCase
     assert_equal 'Yes', (show['_panel_'] || show['_scaffold_'])['components'].find { it['column'] == 'nat_tunnel' }['value']
   end
 
+
+  test 'the Servers text box searches the addresses too: whole, a part, IPv6, a network' do
+    Server.create!(name: 'v6', ipv6: '2001:db8::10')
+    Server.create!(name: 'lan', ipv4: '198.51.100.0/24')
+    sign_in(@admin, PASSWORD)
+    found = ->(text) { scaffold(:get, '/en/servers', _searching_: { columns: {}, text: }).body.dig('_scaffold_', 'items').map { it['name']['value'] }.sort }
+    assert_equal %w[app2], found.('203.0.113.12')
+    assert_equal %w[app1 app2], found.('203.0.113.1'), 'a part of one'
+    assert_equal %w[v6], found.('2001:db8::10')
+    assert_equal %w[lan], found.('198.51.100.0/24')
+    assert_equal %w[app1], found.('app1'), 'the name still'
+  end
+
   private
 
   def user(login, admin: false) = VueScaffold::User.create!(login:, name: login.capitalize, email: "#{login}@example.invalid", password: PASSWORD, admin:)
