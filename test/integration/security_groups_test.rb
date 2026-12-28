@@ -24,6 +24,7 @@ class SecurityGroupsTest < ScaffoldTestCase
     sign_in(@admin, PASSWORD)
     rows = scaffold(:get, '/en/servers').body
     assert rows.dig('_scaffold_', 'config', 'actions', 'add_to_group', 'batch'), 'offered on marked rows too'
+    refute_includes rows.dig('_scaffold_', 'items').first.keys, 'permissions', 'no Permissions column: Security groups says who reaches it'
     assert_equal({ 'app1' => 'web', 'app2' => '' }, rows.dig('_scaffold_', 'items').to_h { [ it['name']['value'], it['security_groups']['value'] ] })
 
     panel = scaffold(:get, Server.vs_member_path('add_to_group', id: @app2.id)).body['_panel_']

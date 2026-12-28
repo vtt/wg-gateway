@@ -160,7 +160,7 @@ class Server < ApplicationRecord
         { name: 'vpn.servers', parent: 'vpn', label: 'Servers', icon: 'fa-server', order: 10 }
       ],
       permissions: [ VPNPermission::ACCESS ], # (who reaches it: VPNPermission)
-      list: { columns: %i[name security_groups enabled ipv4 ipv6 dns_name description wireguard_config via_server tunnel_status monitor access_paths] },
+      list: { columns: %i[name security_groups enabled ipv4 ipv6 dns_name description wireguard_config via_server tunnel_status monitor access_paths], permissions: false }, # (the gem's Permissions column: Security groups says who reaches it, VueScaffold::Permission's own screen the rest)
       create: { columns: %i[name description enabled ipv4 ipv6 via_server dns_name monitor monitor_port] },
       columns: {
         via_server: { label: 'Reached through', description: 'A host on the network behind a server behind NAT: that server, whose tunnel reaches it. ' \
