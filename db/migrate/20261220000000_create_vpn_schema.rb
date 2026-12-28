@@ -51,6 +51,19 @@
 # the gem's __vs_data__ column from the start (VueScaffold::Auditable).
 #
 # Until the initial release, schema changes are folded into this migration.
+# A database made before a change was folded in is brought up to date by
+# hand (psql, on each node: DDL isn't replicated):
+#
+#   2026-12-28  teams, team_servers and access_routes removed; access_paths
+#               rewritten (rows by permission, not by route). First
+#               bin/rails vpn:access_grants_from_teams (a deploy step before
+#               puma restarts, on the primary: it copies each route's
+#               servers into access grants, which replicate), then:
+#                 BEGIN;
+#                 DROP VIEW IF EXISTS access_paths;
+#                 DROP TABLE IF EXISTS access_routes, team_servers, teams;
+#                 CREATE VIEW access_paths AS ...;  -- as below
+#                 COMMIT;
 class CreateVPNSchema < ActiveRecord::Migration[8.1]
   CONFIGURABLE_TYPES = %w[Node Server VueScaffold::User].freeze
 
