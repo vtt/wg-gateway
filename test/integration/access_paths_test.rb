@@ -44,9 +44,15 @@ class AccessPathsTest < ScaffoldTestCase
     assert_equal [ 'Alice web' ], rows.map { "#{it['user']['value']} #{it['server']['value']}" }, 'the active ones first (its search\'s default)'
     all = items(_searching_: { columns: {} })
     assert_equal 5, all.size, 'cleared: every path'
-    disabled = items(_searching_: { columns: { status: { operator: 'eq', value1: 'user disabled' } } })
+    disabled = items(_searching_: { columns: { status: { operator: 'equals', value1: 'user disabled' } } })
     assert_equal %w[Bob Bob], disabled.map { it['user']['value'] }, 'a disabled user still in a group'
-    assert_equal [ 'Alice' ], items(_searching_: { columns: { user: { operator: 'contains', value1: 'alic' }, status: { operator: 'eq', value1: 'active' } } }).map { it['user']['value'] }
+    assert_equal [ 'Alice' ], items(_searching_: { columns: { user: { operator: 'contains', value1: 'alic' }, status: { operator: 'equals', value1: 'active' } } }).map { it['user']['value'] }
+    not_active = items(_searching_: { columns: { status: { operator: 'not_equals', value1: 'active' } } })
+    assert_equal 4, not_active.size, 'not equals Active: every other row'
+    assert_not_includes not_active.map { it['status']['value'] }, 'active'
+    config = scaffold(:get, ACCESS).body.dig('_scaffold_', 'config')
+    assert_equal 'Active', config['columns']['status']['options']['select']['active'], 'value => label, as the client reads it (a pair is [value, label])'
+    assert_equal 'equals', config['search']['defaults']['status']['operator'], 'an operator a select offers (equals, not equals): shown in the form'
   end
 
   test 'sorted by user, then server; the text box searches the free text: users (names, emails), servers, groups; never the status' do
@@ -98,7 +104,7 @@ class AccessPathsTest < ScaffoldTestCase
 
   test 'Download CSV: the list as it stands (its search, every column), for an access review' do
     sign_in(@admin, PASSWORD)
-    get "#{ACCESS}/download_csv", params: { _searching_: { columns: { status: { operator: 'eq', value1: 'active' } } }.to_json, _sorting_: { user: 'asc' }.to_json }
+    get "#{ACCESS}/download_csv", params: { _searching_: { columns: { status: { operator: 'equals', value1: 'active' } } }.to_json, _sorting_: { user: 'asc' }.to_json }
     assert_response :success
     rows = CSV.parse(response.body.delete_prefix("\uFEFF"))
     assert_equal [ 'User', 'Server', 'Group', 'Status', 'Devices', 'Last connected' ], rows.first

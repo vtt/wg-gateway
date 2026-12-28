@@ -32,11 +32,13 @@ class DevicesTest < ScaffoldTestCase
   end
 
   test 'Mine: the searcher\'s own devices, a site admin\'s too (Home\'s My devices); Owner searched and sorted by name' do
-    mine = { columns: { mine: { operator: 'eq', value1: 'yes' } } }
+    mine = { columns: { mine: { operator: 'equals', value1: 'yes' } } }
     @admin.wireguard_configs.create!(name: 'desktop')
     @web.create_wireguard_config!
     sign_in(@admin, PASSWORD)
     assert_equal %w[desktop], names(scaffold(:get, DEVICES, _searching_: mine)), 'not every user\'s'
+    assert_not_includes names(scaffold(:get, DEVICES, _searching_: { columns: { mine: { operator: 'not_equals', value1: 'yes' } } })), 'desktop', 'not equals Yes: everyone else\'s'
+    assert_equal({ 'yes' => 'Yes' }, scaffold(:get, DEVICES).body.dig('_scaffold_', 'config', 'columns', 'mine', 'options', 'select'))
     assert_equal %w[Bob], owners(scaffold(:get, DEVICES, _searching_: { columns: { configurable: { operator: 'contains', value1: 'bo' } } }))
     assert_equal %w[Alice Bob Root], owners(scaffold(:get, DEVICES, _sorting_: { _order_: %w[configurable], configurable: 'sort-down' }))
     assert_equal %w[Root Bob Alice], owners(scaffold(:get, DEVICES, _sorting_: { _order_: %w[configurable], configurable: 'sort-up' }))

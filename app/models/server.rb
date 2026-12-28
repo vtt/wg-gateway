@@ -164,14 +164,14 @@ class Server < ApplicationRecord
   end
 
   # Tunnel (NAT) searched: Yes, the servers behind NAT (a tunnel of their
-  # own); No, the rest
+  # own); No, the rest; "not equals" the other way round
   def self.vs_search_nat_tunnel(query, condition, user: nil)
+    tunnel = { 'yes' => true, 'no' => false }[condition['value1'].to_s]
+    return query if tunnel.nil?
+
+    tunnel = !tunnel if condition['operator'] == 'not_equals'
     tunnels = WireguardConfig.unscoped.where(configurable_type: 'Server').select(:configurable_id)
-    case condition['value1'].to_s
-    when 'yes' then query.where(id: tunnels)
-    when 'no' then query.where.not(id: tunnels)
-    else query
-    end
+    tunnel ? query.where(id: tunnels) : query.where.not(id: tunnels)
   end
 
   def self.vs_config

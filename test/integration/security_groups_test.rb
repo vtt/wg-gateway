@@ -152,9 +152,11 @@ class SecurityGroupsTest < ScaffoldTestCase
     assert_empty scaffold(:get, '/en/servers').body.dig('_scaffold_', 'preferences', 'hidden_columns'), 'their choice kept'
     assert_equal({ 'app1' => false, 'app2' => true }, body['items'].to_h { [ it['name']['value'], it['nat_tunnel']['value'] ] })
     assert_includes body['config']['search']['columns'], 'nat_tunnel', 'in the advanced search'
-    searched = ->(value) { scaffold(:get, '/en/servers', _searching_: { columns: { nat_tunnel: { operator: 'eq', value1: value } } }).body.dig('_scaffold_', 'items').map { it['name']['value'] } }
+    assert_equal({ 'yes' => 'Yes', 'no' => 'No' }, body['config']['columns']['nat_tunnel']['options']['select'], 'value => label, as the client reads it')
+    searched = ->(value, operator = 'equals') { scaffold(:get, '/en/servers', _searching_: { columns: { nat_tunnel: { operator:, value1: value } } }).body.dig('_scaffold_', 'items').map { it['name']['value'] } }
     assert_equal %w[app2], searched.('yes')
     assert_equal %w[app1], searched.('no')
+    assert_equal %w[app1], searched.('yes', 'not_equals')
     show = scaffold(:get, "/en/servers/#{@app2.id}").body
     assert_equal 'Yes', (show['_panel_'] || show['_scaffold_'])['components'].find { it['column'] == 'nat_tunnel' }['value']
   end

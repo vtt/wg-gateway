@@ -86,7 +86,7 @@ class WireguardConfig < ApplicationRecord
         # (searched and sorted by its name: a user's, a server's)
         configurable: { label: 'Owner', search_sql: OWNER_NAME_SQL, sort_sql: OWNER_NAME_SQL },
         # (search only: the searcher's own devices, vs_search_mine; Home's My devices, the menu's Devices › My devices)
-        mine: { label: 'Mine', search_ui: :select, options: { select: [ %w[Yes yes] ] } },
+        mine: { label: 'Mine', search_ui: :select, options: { select: { 'yes' => 'Yes' } } }, # (value => label)
         wireguard_peers: { label: 'Tunnels' },
         config_status: { label: 'Config', description: 'Download again: the copy on the device lacks something (new servers, changed settings), as My tunnels on Home says' },
         last_connected: { label: 'Last connected', sort_sql: LAST_CONNECTED_SQL,
@@ -139,10 +139,12 @@ class WireguardConfig < ApplicationRecord
   end
 
   # Mine (Home's My devices): the searcher's own devices alone, a site admin's too
+  # ("not equals" Yes: everyone else's devices)
   def self.vs_search_mine(query, condition, user:)
     return query unless condition['value1'].to_s == 'yes'
 
-    signed_in?(user) ? query.devices.where(configurable_id: acting(user).id) : query.none
+    mine = signed_in?(user) ? query.devices.where(configurable_id: acting(user).id) : query.none
+    condition['operator'] == 'not_equals' ? query.where.not(id: mine.select(:id)) : mine
   end
 
   # site admins: every config; a user: their own devices. Download all: what

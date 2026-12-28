@@ -35,7 +35,7 @@ class AccessPath < ApplicationRecord
         group: { label: 'Group', search_sql: "(SELECT g.name FROM #{VueScaffold::Group.quoted_table_name} g WHERE g.id = access_paths.group_id)",
                  sort_sql: "(SELECT g.name FROM #{VueScaffold::Group.quoted_table_name} g WHERE g.id = access_paths.group_id)" },
         permission: { label: 'Access grant' },
-        status: { label: 'Status', search_ui: :select, options: { select: STATUSES.map { [ it.capitalize, it ] } },
+        status: { label: 'Status', search_ui: :select, options: { select: STATUSES.to_h { [ it, it.capitalize ] } }, # (value => label)
                   description: 'What stops it, if anything: the user, the membership, the group, the access grant or the server disabled' },
         devices: { label: 'Devices', description: 'The user\'s devices (enabled ones)' },
         last_connected: { label: 'Last connected', description: 'The user\'s latest handshake on any device and exit node: access no longer used shows here' }
@@ -45,7 +45,7 @@ class AccessPath < ApplicationRecord
       # servers and groups; status, an enumeration, in the advanced search,
       # which opens from it)
       search: { columns: %i[user server group status], text: %i[user server group],
-                defaults: { status: { operator: 'eq', value1: 'active' } } },
+                defaults: { status: { operator: 'equals', value1: 'active' } } }, # (equals: a select's operator, the one its search form shows)
       sorting: { user: :asc, server: :asc },
       actions: { create: false, update: false, delete: false }
     }
