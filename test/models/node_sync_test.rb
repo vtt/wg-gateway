@@ -477,6 +477,21 @@ class NodeSyncTest < ActiveSupport::TestCase
     end
   end
 
+  test "the shell's interface check: the namespace's sysfs entry, no command run; a name that couldn't be one is no interface" do
+    shell = NodeSync::Shell.new
+    assert shell.interface?('lo'), 'every namespace has lo'
+    assert_not shell.interface?('wg-none-here')
+    Dir.mktmpdir do |sysfs|
+      FileUtils.touch(File.join(sysfs, 'wg-vpn'))
+      assert shell.interface?('wg-vpn', sysfs:)
+      assert_not shell.interface?('wg-other', sysfs:)
+      assert_not shell.interface?('../wg-vpn', sysfs:)
+      assert_not shell.interface?('..', sysfs:)
+      assert_not shell.interface?('', sysfs:)
+      assert_not shell.interface?('a-name-longer-than-15', sysfs:)
+    end
+  end
+
   private
 
   def sync = NodeSync.new(@hub.reload, interface: 'wg-vpn', dir: @dir, shell: @shell)

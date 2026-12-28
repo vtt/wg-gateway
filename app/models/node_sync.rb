@@ -97,7 +97,13 @@ class NodeSync
       raise Error, "#{command.join(' ')}: #{err.strip.presence || "exit #{status.exitstatus}"}#{hint}"
     end
 
-    def interface?(name) = system('ip', 'link', 'show', 'dev', name, out: File::NULL, err: File::NULL)
+    # whether this network namespace has the interface: its sysfs entry, no
+    # command run (a command could be killed under it: a service stopping
+    # signals its every process, and a killed `ip link show` read as missing
+    # raised a false alert on a deploy). A name that couldn't be one: no.
+    def interface?(name, sysfs: '/sys/class/net')
+      name.to_s.match?(/\A[\w.-]{1,15}\z/) && !name.to_s.start_with?('.') && File.exist?(File.join(sysfs, name.to_s))
+    end
 
     # its addresses, as CIDRs (10.100.0.1/16), link-local ones left out
     def addresses(name)
