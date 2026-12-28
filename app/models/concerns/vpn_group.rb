@@ -19,6 +19,14 @@ module VPNGroup
     has_many :access_paths, -> { where(status: 'active') }, inverse_of: :group # (its members' ways to the servers now: a view)
   end
 
+  class_methods do
+    # The Groups list shows every group the person may read, those under
+    # another too (the gem lists only the top level, the rest under
+    # Children): the VPN has few parents, its security groups under
+    # VPN: Administrators. Children stays, for the groups that have them.
+    def vs_list_scope(nesting:, params:, user: nil) = nil
+  end
+
   # "VPN: Administrators", with every permission on every server, and the
   # dashboard (Home: theirs, and what the groups under it are given)
   # (made once; a permission missing, added again)

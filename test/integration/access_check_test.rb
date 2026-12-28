@@ -13,7 +13,7 @@ class AccessCheckActionsTest < ScaffoldTestCase
     @bob = user('bob')
     @web = Server.create!(name: 'web', ipv4: '203.0.113.5')
     @db = Server.create!(name: 'db', ipv4: '203.0.113.6')
-    grant_access(group_of(@alice, name: 'VPN Team: web'), @web)
+    grant_access(group_of(@alice, name: 'VPN: web'), @web)
     @laptop = @alice.wireguard_configs.create!(name: 'laptop')
     @phone = @bob.wireguard_configs.create!(name: 'phone')
   end
@@ -36,7 +36,7 @@ class AccessCheckActionsTest < ScaffoldTestCase
     message = result.body['_message_']
     assert_equal 'Access check: web', message['label']
     assert_includes message['text'], 'Alice is granted web, but no device of theirs is ready'
-    assert_includes message['text'], 'Granted through VPN Team: web'
+    assert_includes message['text'], 'Granted through VPN: web'
     assert_includes message['text'], 'Device laptop: no config downloaded from here'
 
     assert_includes scaffold(:post, check['url'], { user_id: @bob.id }).body.dig('_message_', 'text'), "Bob can&#39;t reach web"

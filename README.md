@@ -239,7 +239,7 @@ bin/rails vpn:import:pritunl DUMP=dump/pritunl APPLY=1    # writes it
 
 | Pritunl | Becomes |
 | --- | --- |
-| server | a security group "VPN Team: <server>" |
+| server | a security group "VPN: <server>" |
 | organization on a server | its users in that server's group |
 | route | a server per address, given to the group of every server routing to it |
 | user | a user (no password: they set one), by login or email |

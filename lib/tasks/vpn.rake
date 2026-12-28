@@ -31,40 +31,6 @@ namespace :vpn do
     end
   end
 
-  # (one-off, for the release that took teams away: idempotent, and nothing
-  # once the old tables are dropped. Run by the deploy on the first node
-  # before Puma restarts, so the new release finds the grants in place)
-  desc 'Copy the old team access (access routes, team servers) into access grants on each server (VPNPermission); the team permissions, menus and help pages removed'
-  task access_grants_from_teams: :environment do
-    connection = ActiveRecord::Base.connection
-    next puts('No team tables: nothing to copy') unless connection.table_exists?(:team_servers) && connection.table_exists?(:access_routes)
-
-    pairs = connection.select_rows(<<~SQL)
-      SELECT DISTINCT r.group_id, ts.server_id, bool_or(r.enabled AND t.enabled) OVER (PARTITION BY r.group_id, ts.server_id)
-      FROM access_routes r JOIN teams t ON t.id = r.team_id JOIN team_servers ts ON ts.team_id = r.team_id
-    SQL
-    names = Server.unscoped.pluck(:id, :name).to_h
-    made = 0
-    VueScaffold.trusted_write do
-      ActiveRecord::Base.transaction do
-        pairs.each do |group_id, server_id, enabled|
-          next unless names.key?(server_id)
-          next if VueScaffold::Permission.unscoped.exists?(group_id:, name: VPNPermission::ACCESS, item_type: 'Server', item_id: server_id)
-
-          VueScaffold::Permission.create!(group_id:, name: VPNPermission::ACCESS, item_type: 'Server', item_id: server_id, permissible_self: true,
-                                          enabled: ActiveModel::Type::Boolean.new.cast(enabled), description: "Reaches #{names[server_id]}")
-          made += 1
-        end
-        gone = VueScaffold::Permission.unscoped.where(item_type: %w[Team TeamServer AccessRoute]).destroy_all.size
-        VPNGroup.administrators!
-        # (the Teams and Access routes menus and help pages: the gem's syncs add and update, never remove)
-        menus = VueScaffold::Menu.unscoped.where(link: %w[Team TeamServer AccessRoute]).destroy_all.size
-        helps = VueScaffold::Help.unscoped.where(name: %w[vpn.teams vpn.access_routes]).destroy_all.size
-        puts "Access grants: #{made} made (#{pairs.size} group and server pairs); team permissions removed: #{gone}; menus: #{menus}, help pages: #{helps}"
-      end
-    end
-  end
-
   namespace :import do
     desc 'Import a Pritunl mongodump (PritunlImport): DUMP=its folder of .bson files (tmp/pritunl by default); a dry run unless APPLY=1'
     task pritunl: :environment do

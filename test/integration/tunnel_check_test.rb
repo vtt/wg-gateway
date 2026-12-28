@@ -14,7 +14,7 @@ class TunnelCheckTest < ScaffoldTestCase
     @admin = user('root', admin: true)
     @home = Server.create!(name: 'home-server')
     @tunnel = @home.create_wireguard_config!
-    grant_access(group_of(@bob, name: 'VPN Team: home'), @home)
+    grant_access(group_of(@bob, name: 'VPN: home'), @home)
   end
 
   test 'never connected: never downloaded, then each node never connected, with what to run on the server' do
@@ -25,7 +25,7 @@ class TunnelCheckTest < ScaffoldTestCase
     assert_equal [ [ :fail, 'hub1: never connected' ], [ :fail, 'hub2: never connected' ] ], steps[3, 2].map { it.first(2) }
     assert_includes steps[3][2], 'sudo systemctl enable --now wg-quick@hub1'
     assert_includes steps[3][2], "hub1.example.org:#{@hub1.listen_port}"
-    assert_equal [ :ok, 'Reached through VPN Team: home' ], steps[5].first(2)
+    assert_equal [ :ok, 'Reached through VPN: home' ], steps[5].first(2)
 
     sign_in(@bob, PASSWORD)
     get WireguardConfig.vs_member_path('download_all', id: @tunnel.id), headers: { 'Accept' => 'text/html' }

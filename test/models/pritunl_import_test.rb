@@ -2,7 +2,7 @@ require 'test_helper'
 require 'bson'
 
 # A Pritunl mongodump (made here, a few documents per collection) imported:
-# servers as security groups ("VPN Team: <server>"), the users of the
+# servers as security groups ("VPN: <server>"), the users of the
 # organizations on it as its members; route addresses as servers, granted to
 # the group of every server routing to them (access: VPNPermission).
 class PritunlImportTest < ActiveSupport::TestCase
@@ -47,32 +47,32 @@ class PritunlImportTest < ActiveSupport::TestCase
   test 'organizations, users, servers and routes come across; Pritunl\'s access with them' do
     run_import
 
-    assert_equal [ 'VPN Team: Dev', 'VPN Team: Ops' ], VueScaffold::Group.where('name LIKE ?', 'VPN Team:%').order(:name).pluck(:name)
-    assert_not VueScaffold::Group.find_by!(name: 'VPN Team: Dev').enabled, 'offline in Pritunl'
+    assert_equal [ 'VPN: Dev', 'VPN: Ops' ], VueScaffold::Group.where('name LIKE ?', 'VPN:%').where.not(name: VPNGroup::ADMINISTRATORS).order(:name).pluck(:name)
+    assert_not VueScaffold::Group.find_by!(name: 'VPN: Dev').enabled, 'offline in Pritunl'
     web = Server.find_by!(ipv4: '198.51.100.2')
     assert_equal 'web1.example.org', web.name, 'its longest comment'
     assert_equal 'web1.example.org / web1', web.description
-    assert_equal [ 'VPN Team: Dev', 'VPN Team: Ops' ], VueScaffold::Group.where(id: web.access_grants.select(:group_id)).order(:name).pluck(:name), 'one server, granted to both'
+    assert_equal [ 'VPN: Dev', 'VPN: Ops' ], VueScaffold::Group.where(id: web.access_grants.select(:group_id)).order(:name).pluck(:name), 'one server, granted to both'
     assert_equal '10.0.0.0/16', Server.find_by!(name: '10.0.0.0/16').ipv4.then { "#{it}/#{it.prefix}" }
     assert_equal 3, Server.count, 'neither the client-to-client nor the full-tunnel route'
 
     jane = VueScaffold::User.find_by!(login: 'jane.doe')
     assert_equal [ 'Jane Doe', 'jane@example.invalid', nil ], [ jane.name, jane.email, jane.password_digest ]
-    assert_equal [ 'VPN Team: Dev', 'VPN Team: Ops' ], jane.memberships.joins(:group).where('groups.name LIKE ?', 'VPN Team:%').pluck('groups.name').sort
+    assert_equal [ 'VPN: Dev', 'VPN: Ops' ], jane.memberships.joins(:group).where('groups.name LIKE ?', 'VPN:%').pluck('groups.name').sort
     assert_equal %w[gw web1.example.org], jane.accessible_servers.order(:name).pluck(:name), 'through Ops (Dev is offline)'
 
     old = VueScaffold::User.find_by!(login: 'old.timer')
     assert_not old.enabled
-    assert_not old.memberships.joins(:group).find_by!(groups: { name: 'VPN Team: Dev' }).enabled
+    assert_not old.memberships.joins(:group).find_by!(groups: { name: 'VPN: Dev' }).enabled
     nomail = VueScaffold::User.find_by!(login: 'nomail')
     assert_equal 'nomail@no-email.invalid', nomail.email
-    assert_empty nomail.memberships.joins(:group).where('groups.name LIKE ?', 'VPN Team:%'), 'in no group'
+    assert_empty nomail.memberships.joins(:group).where('groups.name LIKE ?', 'VPN:%'), 'in no group'
     assert_nil VueScaffold::User.find_by(login: 'twin')
     assert_nil VueScaffold::User.find_by(login: 'cert'), 'Pritunl\'s own certificates aren\'t users'
 
     assert_equal 4, VueScaffold::Permission.access_grants.count, 'gw and web1 for Ops, web1 and 10.0.0.0/16 for Dev'
     assert jane.admin?, 'a Pritunl super user: a site admin (reads every server, reaches only her groups\')'
-    ops = VueScaffold::Group.find_by!(name: 'VPN Team: Ops')
+    ops = VueScaffold::Group.find_by!(name: 'VPN: Ops')
     assert_equal 'VPN: Administrators', ops.parent.name
     assert_equal %w[access access dashboard], ops.permissions.pluck(:name).sort, 'Home too'
     assert jane.site_permission?('dashboard')
@@ -92,12 +92,12 @@ class PritunlImportTest < ActiveSupport::TestCase
   end
 
   test 'run again, it adds nothing; what was there is used, not changed' do
-    group = VueScaffold::Group.create!(name: 'VPN Team: Ops', description: 'mine')
+    group = VueScaffold::Group.create!(name: 'VPN: Ops', description: 'mine')
     jane = VueScaffold::User.create!(login: 'jdoe', name: 'J', email: 'JANE@example.invalid', password: 'Secret-pass-123')
     run_import
     assert_equal 'mine', group.reload.description
     assert_nil VueScaffold::User.find_by(login: 'jane.doe'), 'found by email'
-    assert_equal 2, jane.memberships.joins(:group).where('groups.name LIKE ?', 'VPN Team:%').count
+    assert_equal 2, jane.memberships.joins(:group).where('groups.name LIKE ?', 'VPN:%').count
 
     before = counts
     run_import
@@ -105,21 +105,28 @@ class PritunlImportTest < ActiveSupport::TestCase
   end
 
   test 'an organization on two servers: its users in both servers\' groups; a group made by hand first is used' do
-    VueScaffold::Group.create!(name: 'VPN Team: Ops', parent: VPNGroup.administrators!)
+    VueScaffold::Group.create!(name: 'VPN: Ops', parent: VPNGroup.administrators!)
     servers = File.binread(File.join(@dir, 'servers.bson'))
     ops_id = Hash.from_bson(BSON::ByteBuffer.new(servers))['organizations'].first
     File.binwrite(File.join(@dir, 'servers.bson'), servers + server('Shared', 'online', [ ops_id ], [ route('198.51.100.9/32', 'shared') ]).to_bson.to_s)
     run_import
-    assert_equal 1, VueScaffold::Group.where(name: 'VPN Team: Ops').count
+    assert_equal 1, VueScaffold::Group.where(name: 'VPN: Ops').count
     jane = VueScaffold::User.find_by!(login: 'jane.doe')
-    assert_equal [ 'VPN Team: Dev', 'VPN Team: Ops', 'VPN Team: Shared' ], jane.memberships.joins(:group).where('groups.name LIKE ?', 'VPN Team:%').pluck('groups.name').sort
+    assert_equal [ 'VPN: Dev', 'VPN: Ops', 'VPN: Shared' ], jane.memberships.joins(:group).where('groups.name LIKE ?', 'VPN:%').pluck('groups.name').sort
   end
 
   test 'a login taken by someone else is not merged into them' do
     VueScaffold::User.create!(login: 'old.timer', name: 'Other', email: 'other@example.invalid', password: 'Secret-pass-123')
     out = run_import.string
     assert_match(/user old\.timer: old@example\.invalid: the login is taken/, out)
-    assert_empty VueScaffold::User.find_by!(login: 'old.timer').memberships.joins(:group).where('groups.name LIKE ?', 'VPN Team:%')
+    assert_empty VueScaffold::User.find_by!(login: 'old.timer').memberships.joins(:group).where('groups.name LIKE ?', 'VPN:%')
+  end
+
+  test 'a server named Administrators gets no group: it would be VPN: Administrators' do
+    File.binwrite(File.join(@dir, 'servers.bson'), File.binread(File.join(@dir, 'servers.bson')) + server('Administrators', 'online', [ BSON::ObjectId.new ], [ route('198.51.100.7/32', 'adm') ]).to_bson.to_s)
+    out = run_import.string
+    assert_match(/Administrators: its group would be VPN: Administrators/, out)
+    assert_empty VueScaffold::Group.find_by!(name: VPNGroup::ADMINISTRATORS).permissions.where.not(item_id: nil), 'no access on one server'
   end
 
   test 'a missing dump says so' do

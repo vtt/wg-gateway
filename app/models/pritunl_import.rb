@@ -2,7 +2,7 @@
 # files mongodump writes for its database), never its keys, certificates,
 # PINs or OTP secrets: users set a password (a reset) and add their devices.
 #
-#   server               its security group, "VPN Team: <server>" (under VPN:
+#   server               its security group, "VPN: <server>" (under VPN:
 #                        Administrators, whose group admins manage its
 #                        members), enabled while it's online
 #   user (client)        a user: login its Pritunl name, found again by login,
@@ -45,8 +45,8 @@ class PritunlImport
   # the report's rows, in this order
   KINDS = %i[groups users memberships permissions servers routes site_admins].freeze
 
-  # its groups' names: "VPN Team: <Pritunl server>"
-  GROUP_PREFIX = 'VPN Team: '
+  # its groups' names: "VPN: <Pritunl server>"
+  GROUP_PREFIX = 'VPN: '
 
   # the address a user without one in Pritunl gets (the app requires one;
   # .invalid never delivers: set the real one on their profile)
@@ -104,9 +104,11 @@ class PritunlImport
   end
 
   # the server's security group (one already named so: used, as it is),
-  # with the dashboard (Home)
+  # with the dashboard (Home); never VPN: Administrators (a server named
+  # Administrators: its members would reach it through that group)
   def import_group(server)
     name = "#{GROUP_PREFIX}#{server['name']}"
+    return skip(:groups, server['name'], "its group would be #{VPNGroup::ADMINISTRATORS}: rename the server in Pritunl") if name == VPNGroup::ADMINISTRATORS
     group = VueScaffold::Group.find_by(name:)
     if group
       result.count(:groups, :existing)

@@ -128,6 +128,16 @@ class SecurityGroupsTest < ScaffoldTestCase
     ENV['VPN_NODE'] = old
   end
 
+
+  test 'the Groups list shows the groups under another too; Children stays for those that have them' do
+    sign_in(@admin, PASSWORD)
+    body = scaffold(:get, "/en/#{VueScaffold::Group.vs_path}").body
+    names = body.dig('_scaffold_', 'items').map { it['name']['value'] }
+    assert_includes names, VPNGroup::ADMINISTRATORS
+    assert_includes names, 'web', 'a child group, at the top level'
+    assert_includes body.dig('_scaffold_', 'items').find { it['name']['value'] == VPNGroup::ADMINISTRATORS }.keys, 'children'
+  end
+
   private
 
   def user(login, admin: false) = VueScaffold::User.create!(login:, name: login.capitalize, email: "#{login}@example.invalid", password: PASSWORD, admin:)

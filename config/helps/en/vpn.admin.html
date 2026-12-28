@@ -23,14 +23,14 @@ hide_empty: true
 <h3>The groups</h3>
 <ul>
 <li><strong>VPN: Administrators</strong> (made when the app is set up) may manage every server and give access to it. Its group admins manage the groups under it, their members, and which servers those groups reach. It holds access on every server so that its group admins may give it, but that reaches nothing itself: only access on a server counts.</li>
-<li><strong>Security groups</strong> under it, one per set of people who reach the same servers ("VPN Team: Accounting", say). Their members reach the servers the group has access to, and see Home. A group given access gets the <code>dashboard</code> permission (Home) if it lacks it.</li>
+<li><strong>Security groups</strong> under it, one per set of people who reach the same servers ("VPN: Accounting", say). Their members reach the servers the group has access to, and see Home. A group given access gets the <code>dashboard</code> permission (Home) if it lacks it.</li>
 </ul>
 <p>To give someone access, add them to a group that has it (<strong>Security › Groups</strong>, the group's <strong>Members</strong>). Their devices reach the new servers within a minute, once they download their config again. They're emailed what they can now reach an hour after your last change, one email for all of them. <strong>VPN › User access</strong> shows the result: who reaches which server, and through which group (see <a href="#help:vpn.access">Who can reach what</a>).</p>
 
 <h3>Setting up access, step by step</h3>
 <ol>
 <li><strong>Servers › New</strong>: each server users must reach, by its address, and a <strong>DNS name</strong> where a short name helps (see <a href="#help:vpn.servers">Servers</a> and <a href="#help:vpn.names">VPN names</a>).</li>
-<li><strong>Security › Groups</strong>: a group under <em>VPN: Administrators</em>, such as "VPN Team: Accounting", and add the people to it.</li>
+<li><strong>Security › Groups</strong>: a group under <em>VPN: Administrators</em>, such as "VPN: Accounting", and add the people to it.</li>
 <li>On <strong>Servers</strong>, mark its servers and choose <strong>Add to security group</strong> under <strong>Batch</strong> on the menu of one of them; pick the group.</li>
 <li>They add their devices and download their configs (see <a href="#help:vpn.connecting">Connecting your devices</a>).</li>
 </ol>

@@ -81,7 +81,6 @@ after 'deploy:migrate', 'setup:seed'
 after 'deploy:finishing', 'puma:restart'
 before 'puma:restart', 'vpn:sudoers' # (an existing node's rules before the new release syncs: a command it adds, nft's say)
 before 'puma:restart', 'vpn:ping' # (the servers' Monitor pings: once, nothing asked after)
-before 'puma:restart', 'vpn:access_grants_from_teams' # (one-off: the old team access as access grants, before the release that reads them serves)
 after 'replication:nodes:join', 'vpn:node' # (a new copy writes once it has joined: vue_scaffold's hook for first writes)
 after 'vpn:node', :vpn_sudoers_again do # (a new node's: its exit node exists only now; once more, a Rake task runs once otherwise)
   Rake::Task['vpn:sudoers'].reenable

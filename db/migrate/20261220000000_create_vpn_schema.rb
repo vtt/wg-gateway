@@ -55,10 +55,11 @@
 # hand (psql, on each node: DDL isn't replicated):
 #
 #   2026-12-28  teams, team_servers and access_routes removed; access_paths
-#               rewritten (rows by permission, not by route). First
-#               bin/rails vpn:access_grants_from_teams (a deploy step before
-#               puma restarts, on the primary: it copies each route's
-#               servers into access grants, which replicate), then:
+#               rewritten (rows by permission, not by route). First the
+#               one-off vpn:access_grants_from_teams (48424cc, since removed:
+#               a deploy step before puma restarts, on the primary, copying
+#               each route's servers into access grants, which replicate),
+#               then:
 #                 BEGIN;
 #                 DROP VIEW IF EXISTS access_paths;
 #                 DROP TABLE IF EXISTS access_routes, team_servers, teams;

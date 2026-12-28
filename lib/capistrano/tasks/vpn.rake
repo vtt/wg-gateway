@@ -175,20 +175,6 @@ namespace :vpn do
     end
   end
 
-  # (one-off, the release that took teams away: on the first node, once for
-  # the cluster, replication copying the grants to the others; nothing once
-  # the old tables are dropped: lib/tasks/vpn.rake)
-  desc 'Copy the old team access into access grants (once, on the first node)'
-  task :access_grants_from_teams do
-    on primary(:app) do |server|
-      within release_path do
-        with({ rails_env: fetch(:stage) }.merge(vpn_env(server))) do
-          execute :bundle, :exec, :rails, 'vpn:access_grants_from_teams'
-        end
-      end
-    end
-  end
-
   # The deploy user's group may open ICMP datagram sockets (ServerProbe:
   # each node pings the servers with a Monitor, unprivileged): its sysctl,
   # each node's own network namespace's (a container's root sets it too);

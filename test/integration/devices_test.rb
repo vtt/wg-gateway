@@ -472,7 +472,7 @@ class DevicesTest < ScaffoldTestCase
   test 'a server\'s tunnel (behind NAT): downloaded by whoever reaches it through a group of theirs, and site admins; no one else' do
     home = Server.create!(name: 'home-server')
     tunnel = home.create_wireguard_config!(allowed_ips: [ '192.168.201.1/32' ])
-    grant = grant_access(group_of(@bob, name: 'VPN Team: home network'), home).sole
+    grant = grant_access(group_of(@bob, name: 'VPN: home network'), home).sole
     zip = WireguardConfig.vs_member_path('download_all', id: tunnel.id)
 
     sign_in(@bob, PASSWORD)
