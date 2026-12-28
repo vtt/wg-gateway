@@ -12,8 +12,10 @@
 # db/seeds.rb) for site admins to change.
 #
 # The first check records everyone's access as it is, silently: only later
-# changes are told. A user disabled, or without an email address, isn't
-# emailed (what they reach is recorded all the same).
+# changes are told. Nor is a change one of their devices already has: its
+# config, downloaded since, reaches every server added (the others hear of
+# it as they connect: ConfigReminder). A user disabled, or without an email
+# address, isn't emailed (what they reach is recorded all the same).
 class AccessNotice < ApplicationRecord
   belongs_to :user, class_name: 'VueScaffold::User'
 
@@ -69,9 +71,25 @@ class AccessNotice < ApplicationRecord
 
     added = ids - notified_server_ids
     removed = notified_server_ids - ids
-    update_columns(notified_server_ids: ids, changed_at: nil, updated_at: now, **(added.any? && emailable? ? { notified_at: now } : {}))
-    AccessMailer.access_changed(user_id, added, removed).deliver_later if added.any? && emailable?
+    told = added.any? && emailable? && !downloaded?(added)
+    update_columns(notified_server_ids: ids, changed_at: nil, updated_at: now, **(told ? { notified_at: now } : {}))
+    AccessMailer.access_changed(user_id, added, removed).deliver_later if told
   end
 
   def emailable? = user.enabled && user.email.present?
+
+  # one of the user's enabled devices already has a copy that reaches every
+  # one of these servers, on each of its exit nodes: they know (a user who
+  # added a server and downloaded its config at once was told again to
+  # download it). Their other devices hear of it as they connect
+  # (ConfigReminder).
+  def downloaded?(server_ids)
+    servers = Server.where(id: server_ids).with_destinations.to_a
+    user.wireguard_configs.devices.where(enabled: true).includes(wireguard_peers: :node).any? do |device|
+      peers = device.wireguard_peers.to_a
+      peers.any? && peers.all? do |peer|
+        peer.downloaded_at && (servers.flat_map { it.destinations_on(peer.node) }.map(&:to_s) - peer.downloaded_routes.to_a).empty?
+      end
+    end
+  end
 end

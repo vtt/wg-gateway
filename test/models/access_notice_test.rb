@@ -49,6 +49,29 @@ class AccessNoticeTest < ActiveSupport::TestCase
     assert_match 'You can reach 2 more servers', ActionMailer::Base.deliveries.last.subject
   end
 
+  test "a device already downloaded with every server added: no email; with only some of them, or none downloaded: emailed" do
+    Node.create!(name: 'hub1', endpoint: 'hub1.example.org', tunnel_ipv4: '10.10.0.0/24')
+    laptop = @alice.wireguard_configs.create!(name: 'laptop')
+    @alice.wireguard_configs.create!(name: 'phone') # (an older copy, or none: told as it connects)
+    run_at(@now)
+
+    AccessRoute.create!(team: @data, group: @group)
+    laptop.wireguard_peers.each { it.record_download!(it.routes) } # (downloaded at once)
+    run_at(@now + 10.minutes)
+    assert_no_emails { run_at(@now + 71.minutes) }
+    assert_equal [ @db.id, @web.id ].sort, AccessNotice.find_by!(user: @alice).notified_server_ids.sort
+    assert_nil AccessNotice.find_by!(user: @alice).notified_at
+
+    nas = Server.create!(name: 'nas', ipv4: '203.0.113.7')
+    cache = Server.create!(name: 'cache', ipv4: '203.0.113.8')
+    @data.servers << nas
+    laptop.wireguard_peers.each { it.record_download!(it.routes) } # (nas in it)
+    @data.servers << cache # (not in it)
+    run_at(@now + 2.hours)
+    assert_emails(1) { run_at(@now + 3.hours) }
+    assert_match 'Download the config for your devices again (laptop, phone)', ActionMailer::Base.deliveries.last.text_part.body.to_s
+  end
+
   test 'added and taken away before it\'s sent, or access lost alone: no email; a disabled user none either' do
     run_at(@now)
     route = AccessRoute.create!(team: @data, group: @group)
