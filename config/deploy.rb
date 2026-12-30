@@ -58,6 +58,10 @@ set :migration_servers, -> { release_roles(fetch(:migration_role)) }
 # once-for-the-cluster jobs run on the first node of the stage
 set :vs_seeded_marker, -> { "#{shared_path}/seeded" }
 set :vs_replication_settings, ->(first) { { jobs: { owner: first } } }
+# the job workers, restarted on a node once it joins (replication:nodes:join),
+# so skiplock makes its cron schedules again in the joined database: Puma's
+# own unit, as skiplock runs inside it
+set :vs_job_services, -> { [ "puma-#{fetch :stage}" ] }
 set :log_level, :info
 set :puma_threads, [ 5, 5 ]
 set :puma_workers, 0 # (one process: skiplock runs the jobs in it, NodeSyncJob's cron included)
