@@ -1,6 +1,6 @@
 GIT
   remote: git@github.com:vtt/vue_scaffold.git
-  revision: 74b23d3d8300d6248f6c770911b6261bda92d6e3
+  revision: 6695f4cb14a53e16afa6c1c1dbd6d93353ecea94
   branch: main
   specs:
     vue_scaffold (0.1.0)
