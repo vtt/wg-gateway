@@ -1,5 +1,5 @@
 class GeoIP
-  @@db_filename = Rails.root.join('storage', 'ip2location', 'IP2LOCATION-LITE-DB3.BIN').to_s
+  @@db_filename = Rails.root.join('storage', 'ip2location', 'IP2LOCATION-LITE-DB3.IPV6.BIN').to_s # (UpdateGeoIPJob::FILE)
   @@db = nil
   @@timestamp = nil
 
@@ -14,14 +14,15 @@ class GeoIP
   end
 
   # "City, Region (CC)", or nil when there is nothing to show: no or an
-  # invalid address, a private one, or one the database does not cover (the
-  # lite database is IPv4 only and answers IPv6 with an error text in every
-  # field, e.g. "IPV6 ADDRESS MISSING IN IPV4 BIN" or "INVALID IP ADDRESS").
+  # invalid address, a private, loopback or link-local one (IPv6's unique
+  # local fc00::/7 too), or one the database does not place (its IPv6
+  # edition covers IPv4 and IPv6; an address outside it gets "-", and an
+  # error answers with its text in every field, e.g. "INVALID IP ADDRESS").
   def self.location(ip)
     address = IPAddr.new(ip.to_s.strip) rescue nil
     return nil unless address
     address = address.native # ::ffff:1.2.3.4 is 1.2.3.4
-    return nil if address.ipv6? || address.private? || address.loopback? || address.link_local?
+    return nil if address.private? || address.loopback? || address.link_local?
     result = lookup(address.to_s)
     country = result && result['country_short'].to_s
     return nil unless country&.match?(/\A[A-Z]{2}\z/)

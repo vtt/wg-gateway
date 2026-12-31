@@ -46,11 +46,14 @@ class UpdateGeoIpJobTest < ActiveSupport::TestCase
     assert_requested :get, URL, times: 1
   end
 
-  test 'a good zip: the database replaced whole; the token only in the request' do
+  test 'a good zip: the database replaced whole, the IPv4-only edition used before deleted; the token only in the request' do
+    old = @dir.join('IP2LOCATION-LITE-DB3.BIN')
+    File.write(old, 'the IPv4 edition')
     data = 'B'.b * (UpdateGeoIPJob::MIN_SIZE + 1)
-    stub_request(:get, URL).with(query: { token: 'the-token', file: 'DB3LITEBIN' }).to_return(status: 200, body: zip(UpdateGeoIPJob::FILE, data))
+    stub_request(:get, URL).with(query: { token: 'the-token', file: 'DB3LITEBINIPV6' }).to_return(status: 200, body: zip(UpdateGeoIPJob::FILE, data))
     token! { UpdateGeoIPJob.perform_now }
     assert_equal data.bytesize, File.size(path)
+    assert_not File.exist?(old), 'the IPv4-only edition gone'
     token! { UpdateGeoIPJob.perform_now(force: false) }                                   # (fresh now: not fetched again)
     assert_requested :get, URL, times: 1
   end
@@ -79,7 +82,9 @@ class UpdateGeoIpJobTest < ActiveSupport::TestCase
     assert_equal [ '.geoip_attempt', UpdateGeoIPJob::FILE ], Dir.children(@dir).sort         # (nothing left behind)
   end
 
-  test 'a zip without the database, or too small: kept as it was' do
+  test 'a zip without the database, or too small: kept as it was (the IPv4-only edition too)' do
+    old = @dir.join('IP2LOCATION-LITE-DB3.BIN')
+    File.write(old, 'the IPv4 edition')
     File.write(path, 'old')
     File.utime(Time.now - 40.days, Time.now - 40.days, path)
     stub_request(:get, URL).to_return(status: 200, body: zip('README.TXT', 'hello'))
@@ -88,6 +93,7 @@ class UpdateGeoIpJobTest < ActiveSupport::TestCase
     stub_request(:get, URL).to_return(status: 200, body: zip(UpdateGeoIPJob::FILE, 'tiny'))
     token! { UpdateGeoIPJob.perform_now(force: true) }
     assert_equal 'old', File.read(path)
+    assert_equal 'the IPv4 edition', File.read(old), 'kept until its replacement is in'
   end
 
   test 'a lookup with no database: nothing, and no download queued' do
@@ -95,6 +101,6 @@ class UpdateGeoIpJobTest < ActiveSupport::TestCase
     assert_nil GeoIP.location('8.8.8.8')
     assert_no_enqueued_jobs only: UpdateGeoIPJob
   ensure
-    GeoIP.class_variable_set(:@@db_filename, Rails.root.join('storage', 'ip2location', 'IP2LOCATION-LITE-DB3.BIN').to_s)
+    GeoIP.class_variable_set(:@@db_filename, Rails.root.join('storage', 'ip2location', 'IP2LOCATION-LITE-DB3.IPV6.BIN').to_s)
   end
 end

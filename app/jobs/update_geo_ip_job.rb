@@ -1,20 +1,24 @@
-# IP2Location's DB3 LITE database (storage/ip2location/IP2LOCATION-LITE-DB3.BIN: GeoIP's
+# IP2Location's DB3 LITE database, its IPv6 edition, which holds the IPv4
+# ranges too (storage/ip2location/IP2LOCATION-LITE-DB3.IPV6.BIN: GeoIP's
 # sign-in places), fetched when it's missing or a month old: checked daily,
 # so a new server has it within a day and the rest a month apart.
 # IP2Location allows 5 downloads a day per token; a refusal (it answers 200
 # with a sentence, not a zip) or anything else wrong leaves the database there
 # as it was, and the next attempt waits ATTEMPT_EVERY. The download goes to a
 # file of its own, is unpacked into another, and replaces the database only
-# whole (a rename: GeoIP opens the new one at its next lookup). The token
-# travels in the request alone, never on a command line.
+# whole (a rename: GeoIP opens the new one at its next lookup); the IPv4-only
+# edition used before is deleted then. The token travels in the request
+# alone, never on a command line.
 class UpdateGeoIPJob < ApplicationJob
   queue_as :default
   CRON = '30 4 * * *' # daily (only fetched when missing or older than REFRESH_AFTER)
   URL = 'https://www.ip2location.com/download/'.freeze
-  FILE = 'IP2LOCATION-LITE-DB3.BIN'.freeze
+  CODE = 'DB3LITEBINIPV6'.freeze # (IP2Location's name for it in the download)
+  FILE = 'IP2LOCATION-LITE-DB3.IPV6.BIN'.freeze
+  OLD_FILES = %w[IP2LOCATION-LITE-DB3.BIN].freeze # (the IPv4-only edition, before)
   REFRESH_AFTER = 30.days
   ATTEMPT_EVERY = 12.hours # (a refused or failed download: not again before this)
-  MIN_SIZE = 10.megabytes   # (the real file is about 50 MB; anything smaller isn't it)
+  MIN_SIZE = 10.megabytes   # (the real file is larger than the IPv4 edition's 48 MB; anything smaller isn't it)
   MUTEX = Mutex.new
 
   class << self
@@ -35,6 +39,7 @@ class UpdateGeoIPJob < ApplicationJob
     download(token, zip) or return
     unpack(zip, bin) or return
     File.rename(bin, self.class.path)
+    OLD_FILES.each { FileUtils.rm_f(self.class.dir.join(it)) }
     Rails.logger.info "GeoIP: #{FILE} updated (#{File.size(self.class.path) / 1.megabyte} MB)"
   ensure
     [ zip, bin ].compact.each { |file| FileUtils.rm_f(file) }
@@ -61,7 +66,7 @@ class UpdateGeoIPJob < ApplicationJob
   # from elsewhere; the address it names never said (it may carry the token)
   def download(token, to)
     uri = URI(URL)
-    uri.query = URI.encode_www_form(token: token, file: 'DB3LITEBIN')
+    uri.query = URI.encode_www_form(token: token, file: CODE)
     (REDIRECTS + 1).times do
       location = nil
       Net::HTTP.start(uri.host, uri.port, use_ssl: true, open_timeout: 30, read_timeout: 300) do |http|

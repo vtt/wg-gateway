@@ -145,7 +145,8 @@ server's own, not checked in: the deploy writes them from the examples the
 first time.
 
 Sign-in places ("City, Region (CC)" in the audit trail, sessions and security
-emails) come from IP2Location's free DB3 LITE database: put an IP2Location
+emails) come from IP2Location's free DB3 LITE database, its IPv6 edition
+(IPv4 and IPv6 addresses both): put an IP2Location
 token in the credentials as `ip2location_token` (`bin/rails credentials:edit`).
 Each node fetches its own copy into `storage/ip2location/` within a day, then
 monthly (`UpdateGeoIPJob`). Without a token, no places are shown.

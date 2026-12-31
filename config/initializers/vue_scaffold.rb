@@ -30,7 +30,7 @@ Rails.application.config.to_prepare do
 
     # Where an IP address is, for the audit trail, sessions and security
     # emails: "City, Region (CC)", or nil when unknown: IP2Location's DB3 LITE
-    # database, each node's own copy (UpdateGeoIPJob fetches it with the
+    # database (its IPv6 edition: IPv4 and IPv6 addresses), each node's own copy (UpdateGeoIPJob fetches it with the
     # credentials' ip2location_token; none yet: no places)
     config.ip2location = ->(ip) { GeoIP.location(ip) }
 
