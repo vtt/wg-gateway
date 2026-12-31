@@ -12,7 +12,7 @@
 class UpdateGeoIPJob < ApplicationJob
   queue_as :default
   CRON = '30 4 * * *' # daily (only fetched when missing or older than REFRESH_AFTER)
-  URL = 'https://www.ip2location.com/download/'.freeze
+  URL = 'https://www.ip2location.com/download'.freeze # (no trailing slash: IP2Location answers that with 404 since late Dec 2026)
   CODE = 'DB3LITEBINIPV6'.freeze # (IP2Location's name for it in the download)
   FILE = 'IP2LOCATION-LITE-DB3.IPV6.BIN'.freeze
   OLD_FILES = %w[IP2LOCATION-LITE-DB3.BIN].freeze # (the IPv4-only edition, before)

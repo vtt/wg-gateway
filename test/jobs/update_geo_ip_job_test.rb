@@ -6,7 +6,7 @@ require 'test_helper'
 # downloads (each one did: IP2Location's 5 a day spent in minutes).
 class UpdateGeoIpJobTest < ActiveSupport::TestCase
   include ActiveJob::TestHelper
-  URL = %r{\Ahttps://www\.ip2location\.com/download/}
+  URL = %r{\Ahttps://www\.ip2location\.com/download\?} # (no trailing slash: IP2Location answers /download/ with 404)
 
   setup do
     @dir = Pathname(Dir.mktmpdir)
@@ -98,9 +98,40 @@ class UpdateGeoIpJobTest < ActiveSupport::TestCase
 
   test 'a lookup with no database: nothing, and no download queued' do
     GeoIP.class_variable_set(:@@db_filename, @dir.join('missing.BIN').to_s)
+    GeoIP.class_variable_set(:@@fallback_filename, @dir.join('missing-too.BIN').to_s)
     assert_nil GeoIP.location('8.8.8.8')
     assert_no_enqueued_jobs only: UpdateGeoIPJob
   ensure
+    restore_geoip_files
+  end
+
+  # (production, 2026-12-31: the IPv6 edition not fetched yet, IP2Location refusing)
+  test 'a lookup before the IPv6 edition is fetched: the IPv4-only one used before, then the IPv6 one once it is there' do
+    ipv6 = @dir.join('IP2LOCATION-LITE-DB3.IPV6.BIN')
+    ipv4 = @dir.join('IP2LOCATION-LITE-DB3.BIN')
+    GeoIP.class_variable_set(:@@db_filename, ipv6.to_s)
+    GeoIP.class_variable_set(:@@fallback_filename, ipv4.to_s)
+    File.write(ipv4, 'v4')
+    opened = []
+    fake = Object.new
+    fake.define_singleton_method(:open) { |file| opened << File.basename(file); self }
+    fake.define_singleton_method(:get_all) { |_| { 'country_short' => 'FI', 'city' => 'Helsinki', 'region' => 'Uusimaa' } }
+    real = Ip2location.method(:new)
+    Ip2location.define_singleton_method(:new) { fake }
+    assert_equal 'Helsinki, Uusimaa (FI)', GeoIP.location('65.108.40.43')
+    File.write(ipv6, 'v6')
+    assert_equal 'Helsinki, Uusimaa (FI)', GeoIP.location('65.108.40.43')
+    assert_equal %w[IP2LOCATION-LITE-DB3.BIN IP2LOCATION-LITE-DB3.IPV6.BIN], opened
+  ensure
+    Ip2location.define_singleton_method(:new, real) if real
+    restore_geoip_files
+  end
+
+  def restore_geoip_files
     GeoIP.class_variable_set(:@@db_filename, Rails.root.join('storage', 'ip2location', 'IP2LOCATION-LITE-DB3.IPV6.BIN').to_s)
+    GeoIP.class_variable_set(:@@fallback_filename, Rails.root.join('storage', 'ip2location', 'IP2LOCATION-LITE-DB3.BIN').to_s)
+    GeoIP.class_variable_set(:@@db, nil)
+    GeoIP.class_variable_set(:@@db_path, nil)
+    GeoIP.class_variable_set(:@@timestamp, nil)
   end
 end
